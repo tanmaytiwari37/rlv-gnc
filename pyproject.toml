@@ -1,0 +1,30 @@
+[project]
+name = "rlv-gnc"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Tanmay Tiwari", email = "itanmaytiwari37@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "clarabel>=0.11.1",
+    "cvxpy>=1.9.4",
+    "ecos>=2.0.14",
+    "h5py>=3.16.0",
+    "imageio-ffmpeg>=0.8.2",
+    "matplotlib>=3.11.2",
+    "numba>=0.68.1",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "plotly>=7.2.0",
+    "scipy>=1.18.1",
+    "sympy>=1.14.0",
+]
+
+[project.scripts]
+rlv-gnc = "rlv_gnc:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
