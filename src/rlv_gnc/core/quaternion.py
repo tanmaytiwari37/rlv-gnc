@@ -174,6 +174,63 @@ def quat_error(q_true: np.ndarray, q_est: np.ndarray) -> np.ndarray:
     return quat_mul(q_est_conj, q_true)
 
 
+@nb.njit(cache=True, fastmath=False)
+def quat_between_vectors(v_from: np.ndarray, v_to: np.ndarray) -> np.ndarray:
+    """
+    Quaternion that rotates v_from to v_to.
+
+    Returns q such that C(q) @ v_from = v_to (both vectors normalized).
+    Uses the standard formula: q = [1 + v_from·v_to, v_from × v_to] normalized,
+    with special case for anti-parallel vectors.
+    """
+    # Normalize inputs
+    v_from_norm = np.sqrt(v_from[0]*v_from[0] + v_from[1]*v_from[1] + v_from[2]*v_from[2])
+    v_to_norm = np.sqrt(v_to[0]*v_to[0] + v_to[1]*v_to[1] + v_to[2]*v_to[2])
+
+    if v_from_norm < 1e-12 or v_to_norm < 1e-12:
+        return np.array([1.0, 0.0, 0.0, 0.0])
+
+    v_from_u = np.array([v_from[0]/v_from_norm, v_from[1]/v_from_norm, v_from[2]/v_from_norm])
+    v_to_u = np.array([v_to[0]/v_to_norm, v_to[1]/v_to_norm, v_to[2]/v_to_norm])
+
+    dot = v_from_u[0]*v_to_u[0] + v_from_u[1]*v_to_u[1] + v_from_u[2]*v_to_u[2]
+
+    # Handle anti-parallel case (180 degree rotation)
+    if dot < -0.999999:
+        # Choose an arbitrary perpendicular axis
+        if abs(v_from_u[0]) < 0.9:
+            axis = np.array([1.0, 0.0, 0.0])
+        else:
+            axis = np.array([0.0, 1.0, 0.0])
+        # Cross product v_from_u × axis
+        cross = np.array([
+            v_from_u[1]*axis[2] - v_from_u[2]*axis[1],
+            v_from_u[2]*axis[0] - v_from_u[0]*axis[2],
+            v_from_u[0]*axis[1] - v_from_u[1]*axis[0]
+        ])
+        cross_norm = np.sqrt(cross[0]*cross[0] + cross[1]*cross[1] + cross[2]*cross[2])
+        if cross_norm > 1e-12:
+            cross = cross / cross_norm
+        return np.array([0.0, cross[0], cross[1], cross[2]])
+
+    # Standard case
+    # Cross product v_from × v_to
+    cross = np.array([
+        v_from_u[1]*v_to_u[2] - v_from_u[2]*v_to_u[1],
+        v_from_u[2]*v_to_u[0] - v_from_u[0]*v_to_u[2],
+        v_from_u[0]*v_to_u[1] - v_from_u[1]*v_to_u[0]
+    ])
+
+    s = np.sqrt((1.0 + dot) * 2.0)
+    q = np.empty(4)
+    q[0] = s * 0.5
+    q[1] = cross[0] / s
+    q[2] = cross[1] / s
+    q[3] = cross[2] / s
+
+    return q
+
+
 # Non-Numba helpers for testing/initialization
 def random_quat(rng: np.random.Generator | None = None) -> np.ndarray:
     """Generate random unit quaternion."""

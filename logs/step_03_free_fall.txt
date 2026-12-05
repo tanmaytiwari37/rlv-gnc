@@ -1,0 +1,36 @@
+
+========================================================================
+STEP 03: Free-Fall Dynamics Verification
+  What we are checking: Simulate free fall (engine off) for 10s, compare with analytic solutions
+  Why it matters for landing a rocket: If basic dynamics are wrong, guidance/control/navigation all fail
+  Key equation: No drag: z = z0 + v0*t - 0.5*g*t^2; With drag: m*dv/dt = -m*g - 0.5*rho*Cd*A*v*|v|
+========================================================================
+
+
+  1. No-Drag Analytic Solution (10s free fall):
+    z(10s) = -390.33 m
+    v(10s) = -108.07 m/s
+
+  2. Numerical Simulation (no drag, rho=0):
+    z_num(10s) = -390.33 m
+    v_num(10s) = -108.07 m/s
+  PASS  Position (no drag): computed=-390.333, expected=-390.332 m (diff=7.162e-12)
+  PASS  Velocity (no drag): computed=-108.067, expected=-108.066 m/s (diff=1.506e-12)
+
+  3. Numerical Simulation (with exponential atmosphere):
+    z_drag(10s) = -373.20 m
+    v_drag(10s) = -101.96 m/s
+    Drag reduced impact speed by -6.11 m/s
+    Sea-level terminal velocity (est): 253.1 m/s
+
+  4. Full Plant Step Simulation (500 Hz, 10s):
+    z_plant(10s) = -373.20 m
+    v_plant(10s) = -101.96 m/s
+  PASS  500Hz vs 100Hz position: computed=-373.202, expected=-373.202 m (diff=1.585e-04)
+  PASS  500Hz vs 100Hz velocity: computed=-101.959, expected=-101.959 m/s (diff=2.524e-05)
+
+  5. Saving free-fall trajectory plot...
+  Plot saved: C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\logs\step_03_free_fall.png
+
+========================================================================
+  OVERALL: PASS - Free-fall dynamics match analytic

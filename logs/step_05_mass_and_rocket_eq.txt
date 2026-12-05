@@ -1,0 +1,16 @@
+
+========================================================================
+STEP 05: Mass Flow & Rocket Equation
+  What we are checking: Constant full thrust in vacuum, no gravity. Compare Deltav with rocket equation
+  Why it matters for landing a rocket: Wrong mass flow = wrong mass prediction = wrong acceleration = crash
+  Key equation: mdot = T/(Isp*g0); Deltav = Isp*g0*ln(m0/m1)
+========================================================================
+
+Traceback (most recent call last):
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_05_mass_and_rocket_eq.py", line 234, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_05_mass_and_rocket_eq.py", line 46, in main
+    vehicle = VehicleConfig(**cfg["vehicle"])
+                              ~~~^^^^^^^^^^^
+TypeError: 'Config' object is not subscriptable

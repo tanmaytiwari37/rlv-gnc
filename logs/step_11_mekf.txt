@@ -1,0 +1,16 @@
+
+========================================================================
+STEP 11: MEKF Navigation Filter Test
+  What we are checking: Run MEKF on known trajectory with simulated sensors. Check errors and NEES/NIS
+  Why it matters for landing a rocket: Navigation feeds guidance/control; biased/inconsistent estimate = wrong trajectory
+  Key equation: q_true = deltaq otimes q_est; deltax = [deltar, deltav, deltatheta(MRP), deltab_a, deltab_g, deltam, deltamdot]
+========================================================================
+
+Traceback (most recent call last):
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_11_mekf.py", line 379, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_11_mekf.py", line 54, in main
+    vehicle = VehicleConfig(**cfg["vehicle"])
+                              ~~~^^^^^^^^^^^
+TypeError: 'Config' object is not subscriptable

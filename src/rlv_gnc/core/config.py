@@ -14,7 +14,7 @@ class VehicleConfig:
     mass_dry: float = 5000.0           # kg
     Isp: float = 282.0                 # s
     thrust_max: float = 1.0e6          # N
-    thrust_min: float = 0.4e6          # N (40% throttle)
+    thrust_min: float = 0.0            # N (0% throttle - allows suicide burn/hover)
     gimbal_max_deg: float = 15.0       # degrees
     gimbal_rate_max_deg_s: float = 20.0  # deg/s
     gimbal_tau: float = 0.05           # s (first-order lag)
@@ -89,6 +89,11 @@ class SimConfig:
     dt_guidance: float = 2.0           # s (0.5 Hz)
     t_final: float = 60.0              # s max sim time
     log_rate: float = 50.0             # Hz decimated logging for MC
+    init_altitude: float = 1000.0      # m
+    init_downrange: float = 300.0      # m
+    init_velocity: tuple = (-50.0, 0.0, -10.0)  # m/s (UEN)
+    init_attitude_deg: tuple = (0.0, 0.0, 0.0)  # deg
+    init_omega: tuple = (0.0, 0.0, 0.0)         # rad/s
 
 
 @dataclass

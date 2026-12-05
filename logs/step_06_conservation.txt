@@ -1,0 +1,16 @@
+
+========================================================================
+STEP 06: Conservation Laws (Torque-Free Tumbling)
+  What we are checking: No thrust, no gravity, no drag. Check L_I, E_rot, |q| conservation
+  Why it matters for landing a rocket: Conservation violations = integration errors that accumulate = wrong attitude
+  Key equation: L_I = C_IB * I_B * omega_B (const); E = 0.5*omega^T*I*omega (const); |q| = 1
+========================================================================
+
+Traceback (most recent call last):
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_06_conservation.py", line 251, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_06_conservation.py", line 46, in main
+    vehicle = VehicleConfig(**cfg["vehicle"])
+                              ~~~^^^^^^^^^^^
+TypeError: 'Config' object is not subscriptable

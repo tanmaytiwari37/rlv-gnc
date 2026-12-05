@@ -1,0 +1,40 @@
+
+========================================================================
+STEP 01: Frame & Quaternion Conventions
+  What we are checking: Detect frames, quaternion convention, DCM direction, and kinematics
+  Why it matters for landing a rocket: Frame/sign errors flip thrust direction and crash the rocket
+  Key equation: C_IB(q) @ v_B = v_I ; dq/dt = 0.5 * q otimes [0, omega_B]
+========================================================================
+
+
+  1. Quaternion convention (from code inspection):
+    quat_to_dcm([1,0,0,0]) =
+[[1. 0. 0.]
+ [0. 1. 0.]
+ [0. 0. 1.]]
+  PASS  DCM(identity) = I: computed=1, expected=1  (diff=0.000e+00)
+  PASS  q otimes q* = identity: max|diff|=0.000e+00, max|rel|=0.000e+00 
+  PASS  quat_exp([0,0,π/2]) scalar-first: max|diff|=0.000e+00, max|rel|=0.000e+00 
+
+  2. DCM direction test (body x-axis rotated 90° about z):
+    q_90z = [0.70710678 0.         0.         0.70710678]
+    C_IB(q_90z) =
+[[ 0. -1.  0.]
+ [ 1.  0.  0.]
+ [ 0.  0.  1.]]
+    C_IB @ [1,0,0]_body = [0. 1. 0.]
+  PASS  Body x -> Inertial (90deg about z): max|diff|=2.220e-16, max|rel|=2.220e-04 
+  PASS  Body z unchanged by z-rotation: max|diff|=2.220e-16, max|rel|=2.220e-04 
+
+  3. Inertial frame convention (from dynamics/gravity):
+Traceback (most recent call last):
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_01_conventions.py", line 189, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_01_conventions.py", line 124, in main
+    xdot = rigid_body_ode(state, control, 0.0, vehicle, env, 0.0, np.zeros(3), 0.0, np.zeros(3))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\src\rlv_gnc\dynamics\rigid_body_6dof.py", line 138, in rigid_body_ode
+    mass = state[IDX_MASS]
+           ~~~~~^^^^^^^^^^
+IndexError: index 13 is out of bounds for axis 0 with size 13
