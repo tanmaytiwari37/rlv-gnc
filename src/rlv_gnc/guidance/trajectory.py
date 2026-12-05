@@ -102,15 +102,15 @@ class Trajectory:
         position = result['position']
         velocity = result['velocity']
         mass = result['mass']
-        thrust_vec = result['thrust']      # (3, N_intervals) thrust vector in inertial frame
-        thrust_mag = result['thrust_mag']  # (N_intervals,) thrust magnitude
+        thrust_vec = result['thrust']       # (3, N_intervals) thrust vector in inertial frame
+        thrust_mag = result['thrust_mag']   # (N_intervals,) thrust magnitude
+        thrust_accel = result['thrust_accel']  # (3, N_intervals) thrust acceleration
 
         # Number of LCvX intervals (not nodes)
         N_intervals = thrust_vec.shape[1]  # = len(time_nodes) - 1
 
-        # Compute thrust acceleration at intervals: u = thrust / mass_at_interval_start
-        # result['mass'] is (N_intervals+1,) mass at nodes
-        u_nodes = thrust_vec / mass[:-1]  # (3, N_intervals) thrust acceleration at intervals
+        # Use the solver's planned thrust acceleration directly (matches FOH discretization)
+        u_nodes = thrust_accel  # (3, N_intervals) thrust acceleration at intervals
 
         # Build dense trajectory at control rate (50 Hz)
         control_rate = 50.0
