@@ -1,4 +1,0 @@
-Traceback (most recent call last):
-  File "C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\walkthrough\step_09_scvx_6dof.py", line 34, in <module>
-    from rlv_gnc.guidance.scvx_6dof import SCvX6DOF, SCvXConfig
-ImportError: cannot import name 'SCvXConfig' from 'rlv_gnc.guidance.scvx_6dof' (C:\Users\dell\OneDrive\Documents\Tanmay_Document\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc\src\rlv_gnc\guidance\scvx_6dof.py). Did you mean: 'SCvX6DOFConfig'?
