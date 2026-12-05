@@ -65,11 +65,13 @@ def main() -> int:
     # Initial state from config
     sim = cfg.sim
     init_alt = getattr(sim, 'init_altitude', 1000.0)
-    init_downrange = getattr(sim, 'init_downrange', 1000.0)
+    init_downrange = getattr(sim, 'init_downrange', 300.0)
     init_vel = np.array(getattr(sim, 'init_velocity', [-50.0, 0.0, -10.0]))
     init_att = np.array(getattr(sim, 'init_attitude_deg', [0.0, 0.0, 0.0]))
 
-    r0 = np.array([init_alt, init_downrange, 0.0])
+    # UEN frame: x=Up, y=East (crossrange), z=North (downrange)
+    # Downrange is along +z (North)
+    r0 = np.array([init_alt, 0.0, init_downrange])
     v0 = init_vel
     m0 = vehicle.mass_wet
 
@@ -91,7 +93,8 @@ def main() -> int:
     result = lcvx.solve(r0, v0, m0, r_target, v_target, t_go_est)
 
     solver_status = result.get("success", False)
-    tf = result.get("tf", 0.0)
+    time_nodes = result.get("time_nodes", np.array([0.0]))
+    tf = time_nodes[-1] if len(time_nodes) > 0 else 0.0
     trajectory = result.get("trajectory")
     fuel_used = result.get("fuel_used", 0.0)
 

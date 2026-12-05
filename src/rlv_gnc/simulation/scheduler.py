@@ -179,14 +179,14 @@ class MultiRateScheduler:
         self.atmosphere = create_atmosphere(environment)
         self.actuators = create_actuators(vehicle)
 
-        # TV-LQR controller
+        # TV-LQR controller (new cascaded architecture)
         tvlqr_config = TVLQRConfig(
             Q_pos=control_config.Q_pos,
             Q_vel=control_config.Q_vel,
-            Q_att=control_config.Q_att,
-            Q_omega=control_config.Q_omega,
+            Kp_gimbal=control_config.Kp_att,
+            Kd_gimbal=control_config.Kd_att,
             R_thrust=control_config.R_thrust,
-            R_gimbal=control_config.R_gimbal,
+            R_thrust_vec=control_config.R_gimbal,
             control_rate=control_config.control_rate,
         )
         self.controller = TVLQR(tvlqr_config, vehicle, control_config, sim_config)

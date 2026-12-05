@@ -41,7 +41,7 @@ def skew_symmetric(v: np.ndarray) -> np.ndarray:
 class SCvX6DOFConfig:
     """Configuration for 6-DOF SCvx guidance."""
     N_nodes: int = 30              # Number of discretization nodes
-    max_iters: int = 5             # Max SCvx outer iterations
+    max_iters: int = 10             # Max SCvx outer iterations
     # Trust region parameters (separate for different state components)
     trust_region_pos_vel: float = 200.0   # Position/velocity trust region [m, m/s]
     trust_region_att_omega: float = 1.0   # Attitude/rate trust region [MRP, rad/s]
@@ -97,9 +97,9 @@ class SCvX6DOF:
         self.max_tilt_cos = np.cos(self.max_tilt_rad)
         self.max_omega = np.radians(guidance.max_omega_deg_s)
 
-        # Glide slope
+        # Glide slope (angle from vertical, consistent with LCvX)
         glide_slope_rad = np.radians(guidance.glide_slope_angle_deg)
-        self.glide_slope_tan = np.tan(np.pi/2 - glide_slope_rad)
+        self.glide_slope_tan = np.tan(glide_slope_rad)
 
     def _quat_to_mrp(self, q: np.ndarray) -> np.ndarray:
         """Convert quaternion (scalar-first) to MRPs."""

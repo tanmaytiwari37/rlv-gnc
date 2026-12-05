@@ -27,6 +27,8 @@ class LCvX3DOFConfig:
     virtual_control_weight: float = 1e3
     glide_slope_angle_deg: float = 70.0  # From vertical
     max_tilt_deg: float = 30.0
+    max_omega_deg_s: float = 20.0       # Max thrust vector rotation rate (deg/s)
+    tilt_rate_max_deg_s: float = 8.0    # Max tilt rate for FOH rate constraint (deg/s)
     thrust_smooth_weight: float = 10.0   # Weight on thrust rate (total variation)
     solver: str = "CLARABEL"       # CLARABEL, ECOS, OSQP
     verbose: bool = False
@@ -37,7 +39,7 @@ class LCvX3DOF:
     3-DOF Lossless Convexification Guidance Solver.
 
     Solves the powered descent problem using the lossless convexification
-    approach (Acikmese & Ploen 2007).
+    approach (Acikmese & Ploen 2007) with First-Order Hold (FOH) discretization.
 
     The key insight: minimum-fuel problem with thrust bounds can be formulated
     as SOCP by:
@@ -56,6 +58,15 @@ class LCvX3DOF:
     - Assume a nominal mass profile
     - Solve for thrust acceleration u
     - Then compute T = u * m
+
+    FOH Discretization (trapezoidal rule for double integrator):
+    v_{k+1} = v_k + dt/2 * (u_k + u_{k+1}) + g * dt
+    r_{k+1} = r_k + dt * v_k + dt^2/2 * (u_k/3 + u_{k+1}/6) + dt^2/2 * g
+
+    Thrust-direction rate constraint:
+    ||u_{k+1} - u_k|| <= du_max
+    where du_max = tan(tilt_rate_max * dt) * u_nom ≈ tilt_rate_max * dt * u_nom
+    (for small angles, the angle between thrust directions ≈ ||d_{k+1} - d_k||)
     """
 
     def __init__(self, config: LCvX3DOFConfig, vehicle: VehicleConfig,
@@ -78,21 +89,25 @@ class LCvX3DOF:
         max_tilt_rad = np.radians(config.max_tilt_deg)
         self.max_tilt_cos = np.cos(max_tilt_rad)
 
+        # Max thrust vector rotation rate (angular velocity of thrust direction)
+        max_omega_rad = np.radians(config.max_omega_deg_s)
+        self.max_omega = max_omega_rad
+
         # Glide slope constraint on position (from vertical, UEN: x=Up)
         # r_x >= tan(gamma) * sqrt(r_y^2 + r_z^2)
         glide_slope_rad = np.radians(config.glide_slope_angle_deg)
         self.glide_slope_tan = np.tan(glide_slope_rad)
 
+        # FOH tilt rate constraint
+        # max angle change per step = tilt_rate_max * dt
+        # For small angles: ||u_{k+1} - u_k|| / ||u_nom|| <= tilt_rate_max * dt
+        self.tilt_rate_max = np.radians(config.tilt_rate_max_deg_s)
+
     def solve(self, r0: np.ndarray, v0: np.ndarray, m0: float,
               r_target: np.ndarray, v_target: np.ndarray,
               t_go: float) -> dict:
         """
-        Solve the 3-DOF LCvx problem using thrust acceleration formulation.
-
-        This uses the change of variables: u = T/m (thrust acceleration)
-        Then dynamics are linear: v_dot = u + g
-        Constraints on thrust magnitude become: T_min/m <= ||u|| <= T_max/m
-        But m varies, so we approximate with nominal mass.
+        Solve the 3-DOF LCvx problem using thrust acceleration formulation with FOH.
 
         Args:
             r0: Initial position [m] (UEN)
@@ -116,6 +131,15 @@ class LCvX3DOF:
         T_avg_est = 0.3 * self.T_max
         mdot_est = T_avg_est / (self.Isp * self.g0)
         mass_profile = np.array([max(m0 - mdot_est * k * dt, self.vehicle.mass_dry) for k in range(N+1)])
+
+        # Nominal thrust acceleration magnitude for rate constraint linearization
+        # u_nom = T_nominal / m_nominal
+        m_avg = np.mean(mass_profile)
+        u_nom = 0.3 * self.T_max / m_avg
+
+        # Max allowed change in u per step from tilt rate constraint
+        # ||u_{k+1} - u_k|| <= u_nom * tan(tilt_rate_max * dt) ≈ u_nom * tilt_rate_max * dt
+        du_max = u_nom * np.tan(self.tilt_rate_max * dt)
 
         # Variables
         r = cp.Variable((3, N+1))      # Position
@@ -155,10 +179,22 @@ class LCvX3DOF:
             # (r[0] is UP/altitude, r[1:3] is horizontal/downrange)
             constraints.append(r[0, k] >= self.glide_slope_tan * cp.norm(r[1:3, k], 2))
 
-            # Dynamics: v[k+1] = v[k] + dt * (u_k + g)
-            # r[k+1] = r[k] + dt * v[k]  (forward Euler)
-            constraints.append(v[:, k+1] == v[:, k] + dt * (u_k + self.g_vec))
-            constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k])
+            # Thrust vector rate constraint: ||u_{k+1} - u_k|| <= du_max
+            if k < N - 1:
+                constraints.append(cp.norm(u[:, k+1] - u[:, k], 2) <= du_max)
+
+            # FOH Dynamics (trapezoidal rule for double integrator with gravity)
+            # v_{k+1} = v_k + dt/2 * (u_k + u_{k+1}) + g * dt
+            # r_{k+1} = r_k + dt * v_k + dt^2/2 * (u_k/3 + u_{k+1}/6) + dt^2/2 * g
+            if k < N - 1:
+                u_k1 = u[:, k+1]
+                constraints.append(v[:, k+1] == v[:, k] + dt/2 * (u_k + u_k1) + self.g_vec * dt)
+                constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k] + dt**2/2 * (u_k/3 + u_k1/6) + self.g_vec * dt**2/2)
+            else:
+                # Last step: no u_{N}, use zero-order hold (or could use u_{N-1})
+                # For consistency with FOH, use u_k for the last interval
+                constraints.append(v[:, k+1] == v[:, k] + dt * (u_k + self.g_vec))
+                constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k] + dt**2/2 * (u_k + self.g_vec))
 
             # Gamma for mass flow (optional, for fuel cost)
             constraints.append(Gamma[k] >= cp.norm(u_k, 2) * m_k)

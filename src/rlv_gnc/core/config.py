@@ -4,8 +4,10 @@ Configuration loading from YAML files using dataclasses.
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Tuple, Union
 
 import yaml
+import numpy as np
 
 
 @dataclass
@@ -25,6 +27,32 @@ class VehicleConfig:
     C_A: tuple = (0.5, 1.2, 1.2)       # drag coefficients (x, y, z)
     cp_offset: tuple = (2.0, 0.0, 0.0)     # center of pressure offset in body frame
 
+    def __post_init__(self):
+        # Cast numeric fields from YAML (which may load as strings)
+        self.mass_wet = float(self.mass_wet)
+        self.mass_dry = float(self.mass_dry)
+        self.Isp = float(self.Isp)
+        self.thrust_max = float(self.thrust_max)
+        self.thrust_min = float(self.thrust_min)
+        self.gimbal_max_deg = float(self.gimbal_max_deg)
+        self.gimbal_rate_max_deg_s = float(self.gimbal_rate_max_deg_s)
+        self.gimbal_tau = float(self.gimbal_tau)
+        self.S_ref = float(self.S_ref)
+
+        # Cast tuples to numpy arrays for consistent indexing
+        self.engine_offset = tuple(float(x) for x in self.engine_offset)
+        self.inertia_wet = tuple(float(x) for x in self.inertia_wet)
+        self.inertia_dry = tuple(float(x) for x in self.inertia_dry)
+        self.C_A = tuple(float(x) for x in self.C_A)
+        self.cp_offset = tuple(float(x) for x in self.cp_offset)
+
+        # Asserts for physical validity
+        assert self.mass_wet > self.mass_dry > 0, "mass_wet must be > mass_dry > 0"
+        assert self.thrust_max > self.thrust_min >= 0, "thrust_max > thrust_min >= 0"
+        assert self.gimbal_max_deg > 0, "gimbal_max_deg must be positive"
+        assert self.gimbal_rate_max_deg_s > 0, "gimbal_rate_max_deg_s must be positive"
+        assert self.Isp > 0, "Isp must be positive"
+
 
 @dataclass
 class EnvironmentConfig:
@@ -33,6 +61,15 @@ class EnvironmentConfig:
     g: float = 9.80665                 # m/s^2
     wind_mean: tuple = (0.0, 0.0, 0.0)    # m/s constant wind
 
+    def __post_init__(self):
+        self.rho0 = float(self.rho0)
+        self.H_scale = float(self.H_scale)
+        self.g = float(self.g)
+        self.wind_mean = tuple(float(x) for x in self.wind_mean)
+        assert self.rho0 > 0, "rho0 must be positive"
+        assert self.H_scale > 0, "H_scale must be positive"
+        assert self.g > 0, "g must be positive"
+
 
 @dataclass
 class SensorConfig:
@@ -40,8 +77,8 @@ class SensorConfig:
     imu_rate: float = 100.0            # Hz
     accel_noise: float = 0.01          # m/s^2/sqrt(Hz)
     gyro_noise: float = 0.001          # rad/s/sqrt(Hz)
-    accel_bias_rw: float = 1e-4        # m/s^2/sqrt(s) random walk
-    gyro_bias_rw: float = 1e-5         # rad/s/sqrt(s)
+    accel_bias_rw: float = 1.0e-4      # m/s^2/sqrt(s) random walk
+    gyro_bias_rw: float = 1.0e-5       # rad/s/sqrt(s)
     # GNSS
     gnss_rate: float = 5.0             # Hz
     gnss_pos_noise: float = 2.0        # m
@@ -49,6 +86,21 @@ class SensorConfig:
     # Radar altimeter
     radar_rate: float = 20.0           # Hz
     radar_noise: float = 0.5           # m
+
+    def __post_init__(self):
+        self.imu_rate = float(self.imu_rate)
+        self.accel_noise = float(self.accel_noise)
+        self.gyro_noise = float(self.gyro_noise)
+        self.accel_bias_rw = float(self.accel_bias_rw)
+        self.gyro_bias_rw = float(self.gyro_bias_rw)
+        self.gnss_rate = float(self.gnss_rate)
+        self.gnss_pos_noise = float(self.gnss_pos_noise)
+        self.gnss_vel_noise = float(self.gnss_vel_noise)
+        self.radar_rate = float(self.radar_rate)
+        self.radar_noise = float(self.radar_noise)
+        assert self.imu_rate > 0, "imu_rate must be positive"
+        assert self.gnss_rate > 0, "gnss_rate must be positive"
+        assert self.radar_rate > 0, "radar_rate must be positive"
 
 
 @dataclass
@@ -65,6 +117,23 @@ class GuidanceConfig:
     max_tilt_deg: float = 30.0
     max_omega_deg_s: float = 20.0
 
+    def __post_init__(self):
+        self.replan_rate = float(self.replan_rate)
+        self.N_nodes = int(self.N_nodes)
+        self.N_nodes_initial = int(self.N_nodes_initial)
+        self.max_iters_cold = int(self.max_iters_cold)
+        self.max_iters_warm = int(self.max_iters_warm)
+        self.trust_region_initial = float(self.trust_region_initial)
+        self.trust_region_min = float(self.trust_region_min)
+        self.virtual_control_weight = float(self.virtual_control_weight)
+        self.glide_slope_angle_deg = float(self.glide_slope_angle_deg)
+        self.max_tilt_deg = float(self.max_tilt_deg)
+        self.max_omega_deg_s = float(self.max_omega_deg_s)
+        assert self.N_nodes > 0, "N_nodes must be positive"
+        assert self.max_iters_cold > 0, "max_iters_cold must be positive"
+        assert 0 < self.trust_region_min <= self.trust_region_initial, "trust_region_min must be > 0 and <= trust_region_initial"
+        assert self.glide_slope_angle_deg > 0 and self.glide_slope_angle_deg < 90, "glide_slope_angle_deg must be in (0, 90)"
+
 
 @dataclass
 class ControlConfig:
@@ -80,6 +149,20 @@ class ControlConfig:
     Kp_att: float = 5.0
     Kd_att: float = 2.0
 
+    def __post_init__(self):
+        self.control_rate = float(self.control_rate)
+        self.Q_pos = float(self.Q_pos)
+        self.Q_vel = float(self.Q_vel)
+        self.Q_att = float(self.Q_att)
+        self.Q_omega = float(self.Q_omega)
+        self.R_thrust = float(self.R_thrust)
+        self.R_gimbal = float(self.R_gimbal)
+        self.Kp_att = float(self.Kp_att)
+        self.Kd_att = float(self.Kd_att)
+        assert self.control_rate > 0, "control_rate must be positive"
+        assert self.Q_pos >= 0 and self.Q_vel >= 0, "Q weights must be non-negative"
+        assert self.R_thrust > 0 and self.R_gimbal > 0, "R weights must be positive"
+
 
 @dataclass
 class SimConfig:
@@ -94,6 +177,24 @@ class SimConfig:
     init_velocity: tuple = (-50.0, 0.0, -10.0)  # m/s (UEN)
     init_attitude_deg: tuple = (0.0, 0.0, 0.0)  # deg
     init_omega: tuple = (0.0, 0.0, 0.0)         # rad/s
+
+    def __post_init__(self):
+        self.dt_plant = float(self.dt_plant)
+        self.dt_nav = float(self.dt_nav)
+        self.dt_control = float(self.dt_control)
+        self.dt_guidance = float(self.dt_guidance)
+        self.t_final = float(self.t_final)
+        self.log_rate = float(self.log_rate)
+        self.init_altitude = float(self.init_altitude)
+        self.init_downrange = float(self.init_downrange)
+        self.init_velocity = tuple(float(x) for x in self.init_velocity)
+        self.init_attitude_deg = tuple(float(x) for x in self.init_attitude_deg)
+        self.init_omega = tuple(float(x) for x in self.init_omega)
+        assert self.dt_plant > 0 and self.dt_nav > 0 and self.dt_control > 0 and self.dt_guidance > 0, "all dt must be positive"
+        assert abs(self.dt_nav / self.dt_plant - round(self.dt_nav / self.dt_plant)) < 1e-9, "dt_nav must be integer multiple of dt_plant"
+        assert abs(self.dt_control / self.dt_plant - round(self.dt_control / self.dt_plant)) < 1e-9, "dt_control must be integer multiple of dt_plant"
+        assert abs(self.dt_guidance / self.dt_plant - round(self.dt_guidance / self.dt_plant)) < 1e-9, "dt_guidance must be integer multiple of dt_plant"
+        assert self.t_final > 0, "t_final must be positive"
 
 
 @dataclass

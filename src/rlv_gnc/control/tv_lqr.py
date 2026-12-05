@@ -120,8 +120,11 @@ class TVLQR:
         # Engine offset (kept for reference, not used in direct gimbal PD)
         self.engine_offset = np.array(vehicle.engine_offset)  # [-10, 0, 0]
 
-        # Outer loop acceleration rate limit (m/s^3) - moderate for limited gimbal rate
-        self.max_accel_rate = 0.5  # m/s^3
+        # Outer loop acceleration rate limit (m/s^3) - conservative for limited gimbal rate
+        # Max angular accel ~0.13 rad/s^2, thrust accel ~13 m/s^2 -> max lateral accel rate ~1.7 m/s^3
+        # Use 5.0 m/s^3 to allow fast outer loop corrections to compensate for Reference Governor lag
+        # The hard constraint (80% gimbal margin) prevents exceeding gimbal authority
+        self.max_accel_rate = 5.0  # m/s^3
 
         # Gimbal rate limit (rad/s) - matches actuator
         self.gimbal_rate_max = np.radians(vehicle.gimbal_rate_max_deg_s)  # 20 deg/s = 0.349 rad/s
@@ -132,8 +135,11 @@ class TVLQR:
         # Outer loop gain schedule: [K(t) for each time step] - 3x6
         self.gain_schedule: list[np.ndarray] = []
 
-        # Previous desired net acceleration for rate limiting
+        # Previous desired net acceleration for rate limiting (legacy)
         self.a_des_I_prev: Optional[np.ndarray] = None
+
+        # Previous outer loop correction for rate limiting
+        self.a_cmd_correction_prev: Optional[np.ndarray] = None
 
         # Previous gimbal command for rate limiting
         self.gimbal_cmd_prev: Optional[np.ndarray] = None
@@ -271,18 +277,19 @@ class TVLQR:
                         current_time: float,
                         nav_state: np.ndarray) -> tuple[float, np.ndarray]:
         """
-        Compute cascaded TV-LQR + Gimbal PD control command (q_ref tracking).
+        Compute cascaded TV-LQR + Gimbal PD control command (q_des tracking).
 
         Architecture:
         - Outer loop (TV-LQR): Position/Velocity control (6 states) -> desired NET acceleration in inertial frame
-        - Inner loop: Track REFERENCE attitude (q_ref) from trajectory using PD feedback
+        - Inner loop: Track DESIRED attitude (q_des) from corrected thrust direction using PD feedback
           Gimbal axis mapping (from dynamics: engine at [-10,0,0]):
             - gimbal_x (index 0, δx) -> Mz = -10*T*δx (yaw moment) -> controls body Z (yaw)
             - gimbal_y (index 1, δy) -> My = +10*T*δy (pitch moment) -> controls body Y (pitch)
-          Feedback: PD on attitude error vs q_ref with correct axis mapping and signs
+          Feedback: PD on attitude error vs q_des with correct axis mapping and signs
             - Pitch error (body Y) -> gimbal_y (positive sign: +Kp * pitch_err + Kd * pitch_rate_err)
             - Yaw error (body Z) -> gimbal_x (positive sign: +Kp * yaw_err + Kd * yaw_rate_err)
-          Feedforward: gimbal from outer loop acceleration correction in REFERENCE body frame
+          Feedforward: gimbal from outer loop acceleration correction in DESIRED body frame
+          (Feedforward is now consistent with q_des since both use corrected thrust direction)
 
         Args:
             current_state: Current 13-state [r_I, v_I, q_IB, omega_B]
@@ -326,74 +333,120 @@ class TVLQR:
         g_vec = np.array([-9.81, 0.0, 0.0])
         a_ref_I = thrust_accel_ref_I + g_vec
 
-        # Anti-windup: Limit correction in REFERENCE BODY FRAME to available gimbal authority
-        thrust_accel_ref_mag = ref_point.thrust / ref_point.mass
+        # Anti-windup: Limit THRUST VECTOR in body frame to achievable range
+        # Work in REFERENCE BODY FRAME for gimbal authority limits
         gimbal_max_rad = np.radians(self.vehicle.gimbal_max_deg)
-        max_lat_correction = thrust_accel_ref_mag * gimbal_max_rad  # Small angle approx
+        min_thrust = self.vehicle.thrust_min
+        max_thrust = self.vehicle.thrust_max
 
         # Transform correction to reference body frame for anti-windup
         C_BI_ref = ref_point.C_IB().T  # Inertial to body
         a_cmd_B_ref = C_BI_ref @ a_cmd_correction
 
-        # Clip lateral components in body frame to gimbal authority
-        a_cmd_B_ref[1] = np.clip(a_cmd_B_ref[1], -max_lat_correction, max_lat_correction)  # Body Y -> yaw gimbal
-        a_cmd_B_ref[2] = np.clip(a_cmd_B_ref[2], -max_lat_correction, max_lat_correction)  # Body Z -> pitch gimbal
+        # Current reference thrust vector in body frame
+        thrust_vec_ref_B = C_BI_ref @ thrust_vec_ref_I  # Should be [ref_point.thrust, 0, 0]
 
-        # Also limit vertical correction in body frame to prevent coupling when tilted
-        max_total_correction = thrust_accel_ref_mag * 2.0  # Allow up to 2x thrust accel
-        correction_norm = np.linalg.norm(a_cmd_B_ref)
-        if correction_norm > max_total_correction:
-            a_cmd_B_ref = a_cmd_B_ref * (max_total_correction / correction_norm)
+        # Desired thrust vector in body frame = reference + correction * mass
+        thrust_vec_des_B = thrust_vec_ref_B + a_cmd_B_ref * ref_point.mass
 
-        # Transform back to inertial frame
-        a_cmd_correction = C_IB_ref @ a_cmd_B_ref
+        # Clip thrust magnitude to [min_thrust, max_thrust]
+        thrust_mag_des = np.linalg.norm(thrust_vec_des_B)
+        if thrust_mag_des < min_thrust:
+            thrust_vec_des_B = thrust_vec_des_B * (min_thrust / (thrust_mag_des + 1e-12))
+        elif thrust_mag_des > max_thrust:
+            thrust_vec_des_B = thrust_vec_des_B * (max_thrust / thrust_mag_des)
+        thrust_mag_des = np.linalg.norm(thrust_vec_des_B)
 
-        # Total desired NET acceleration in inertial frame
-        a_des_I = a_ref_I + a_cmd_correction
+        # Clip lateral components to gimbal authority: sqrt(ty^2 + tz^2) <= T * sin(gimbal_max)
+        # For small angles: |ty|, |tz| <= T * gimbal_max_rad
+        max_lat_thrust = thrust_mag_des * gimbal_max_rad
+        lat_thrust_mag = np.sqrt(thrust_vec_des_B[1]**2 + thrust_vec_des_B[2]**2)
+        if lat_thrust_mag > max_lat_thrust:
+            scale = max_lat_thrust / lat_thrust_mag
+            thrust_vec_des_B[1] *= scale
+            thrust_vec_des_B[2] *= scale
+
+        # Convert back to thrust acceleration in inertial frame
+        thrust_accel_des_I = C_IB_ref @ thrust_vec_des_B / ref_point.mass
+
+        # Compute outer loop correction (desired - reference)
+        a_cmd_correction = thrust_accel_des_I - thrust_accel_ref_I
 
         # CONSTRAIN: Zero out crossrange (y-axis) correction to prevent yaw commands
-        # Initial conditions have zero crossrange, target has zero crossrange
-        # UEN frame: x=Up, y=East (crossrange), z=North (downrange)
-        a_des_I[1] = a_ref_I[1]  # Keep reference crossrange acceleration (should be ~0)
+        a_cmd_correction[1] = 0.0
 
-        # Rate limit the desired net acceleration change to match inner loop bandwidth
-        if self.a_des_I_prev is not None:
-            da_des = a_des_I - self.a_des_I_prev
+        # Rate limit the CORRECTION change to match inner loop bandwidth
+        # This prevents outer loop from commanding faster changes than inner loop can track
+        if hasattr(self, 'a_cmd_correction_prev') and self.a_cmd_correction_prev is not None:
+            da_corr = a_cmd_correction - self.a_cmd_correction_prev
             da_max = self.max_accel_rate * self.dt
-            da_norm = np.linalg.norm(da_des[1:3])  # Lateral components only
+            da_norm = np.linalg.norm(da_corr[1:3])  # Lateral components only
             if da_norm > da_max:
                 scale = da_max / da_norm
-                a_des_I[1:3] = self.a_des_I_prev[1:3] + scale * da_des[1:3]
-                da_vert = abs(a_des_I[0] - self.a_des_I_prev[0])
-                if da_vert > da_max:
-                    a_des_I[0] = self.a_des_I_prev[0] + np.sign(a_des_I[0] - self.a_des_I_prev[0]) * da_max
+                a_cmd_correction[1:3] = self.a_cmd_correction_prev[1:3] + scale * da_corr[1:3]
+            da_vert = abs(a_cmd_correction[0] - self.a_cmd_correction_prev[0])
+            if da_vert > da_max:
+                a_cmd_correction[0] = self.a_cmd_correction_prev[0] + np.sign(a_cmd_correction[0] - self.a_cmd_correction_prev[0]) * da_max
+        self.a_cmd_correction_prev = a_cmd_correction.copy()
 
-        # Clip vertical net acceleration to achievable bounds
-        thrust_accel_min = self.vehicle.thrust_min / ref_point.mass
-        thrust_accel_max = self.vehicle.thrust_max / ref_point.mass
-        g = 9.81
-        a_des_I[0] = np.clip(a_des_I[0], thrust_accel_min - g, thrust_accel_max - g)
+        # Apply rate-limited correction to get desired thrust acceleration
+        thrust_accel_des_I = thrust_accel_ref_I + a_cmd_correction
 
-        # Recompute correction after clipping/rate limiting
-        a_cmd_correction = a_des_I - a_ref_I
+        # HARD CONSTRAINT: Limit thrust direction deviation from reference to gimbal authority
+        # The inner loop can only track q_des if it's within gimbal_max of q_ref
+        thrust_dir_des_I = thrust_accel_des_I / (np.linalg.norm(thrust_accel_des_I) + 1e-12)
+        thrust_dir_ref_I = thrust_accel_ref_I / (np.linalg.norm(thrust_accel_ref_I) + 1e-12)
+        cos_angle = np.clip(np.dot(thrust_dir_des_I, thrust_dir_ref_I), -1.0, 1.0)
+        angle = np.arccos(cos_angle)
+        max_angle = gimbal_max_rad * 0.8  # 80% of gimbal authority for margin
+        if angle > max_angle:
+            # Project desired thrust direction onto cone around reference direction
+            # thrust_dir_des = cos(max_angle) * thrust_dir_ref + sin(max_angle) * ortho_component
+            ortho = thrust_dir_des_I - cos_angle * thrust_dir_ref_I
+            ortho_norm = np.linalg.norm(ortho)
+            if ortho_norm > 1e-12:
+                thrust_dir_des_I = np.cos(max_angle) * thrust_dir_ref_I + np.sin(max_angle) * ortho / ortho_norm
+            else:
+                thrust_dir_des_I = thrust_dir_ref_I
+            # Preserve thrust magnitude
+            thrust_accel_des_I = thrust_dir_des_I * np.linalg.norm(thrust_accel_des_I)
+            # Recompute correction after constraint (for feedforward consistency)
+            a_cmd_correction = thrust_accel_des_I - thrust_accel_ref_I
 
-        # --- INNER LOOP: q_ref Tracking with Feedforward (correct architecture) ---
-        # Track reference attitude (q_ref) from trajectory with PD feedback
-        # Feedforward: gimbal from outer loop acceleration correction in REFERENCE body frame
-        # Reference trajectory gimbal is also added as feedforward
+        # Desired NET acceleration (for reference)
+        a_des_I = thrust_accel_des_I + g_vec
 
-        # Reference attitude and angular rate from trajectory
-        q_ref = ref_point.q_IB
-        omega_ref = ref_point.omega_B
+        # --- INNER LOOP: q_des Tracking with Feedforward (corrected architecture) ---
+        thrust_accel_des_mag = np.linalg.norm(thrust_accel_des_I)
+
+        if thrust_accel_des_mag > 1e-3:
+            thrust_dir_des_I = thrust_accel_des_I / thrust_accel_des_mag
+        else:
+            thrust_dir_des_I = np.array([1.0, 0.0, 0.0])  # Default: vertical up
+
+        # Desired attitude: body x-axis aligns with desired thrust direction
+        q_des = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I)
+
+        # Desired angular rate: from reference trajectory (q_des rate of change)
+        # The reference trajectory has omega_des computed from LCvX thrust direction rate
+        if self.reference_trajectory is not None:
+            ref_point = self.reference_trajectory.interpolate(current_time)
+            # ref_point.omega_B is the reference trajectory's desired angular rate in body frame
+            omega_des = ref_point.omega_B.copy()
+        else:
+            omega_des = np.array([0.0, 0.0, 0.0])
+
+        # Reference mass for feedforward computation
+        mass_ref = ref_point.mass
 
         # Current state
         q_curr = nav_state[IDX_QUAT]
         omega_curr = nav_state[IDX_OMEGA]
 
-        # Attitude error: q_err = q_curr^-1 * q_ref (error in body frame)
+        # Attitude error: q_err = q_curr^-1 * q_des (error in body frame)
         q_curr_conj = np.array([q_curr[0], -q_curr[1], -q_curr[2], -q_curr[3]])
         w1, x1, y1, z1 = q_curr_conj
-        w2, x2, y2, z2 = q_ref
+        w2, x2, y2, z2 = q_des
         q_err = np.array([
             w1*w2 - x1*x2 - y1*y2 - z1*z2,
             w1*x2 + x1*w2 + y1*z2 - z1*y2,
@@ -408,50 +461,44 @@ class TVLQR:
         # Body Y = pitch, Body Z = yaw (FRD: x=forward, y=right, z=down)
         # att_err_body[1] = pitch error, att_err_body[2] = yaw error
 
-        # Angular rate error (track reference omega)
-        omega_err_body = omega_ref - omega_curr
+        # Angular rate error for rate tracking feedforward
+        # Reference Governor (low-pass) provides SMOOTH omega_des.
+        # Use PURE DAMPING (blend=0) for maximum stability with smooth reference.
+        # The outer loop TV-LQR corrections (fast rate limit) will compensate for lag.
+        omega_err_body = omega_des - omega_curr
+        blend = 0.0  # Blend factor: 0 = pure damping, 1 = pure rate tracking feedforward
 
-        # --- Feedforward gimbal from outer loop acceleration correction ---
-        # Convert a_cmd_correction (inertial) to gimbal angles in REFERENCE body frame
-        # a_cmd_correction is the desired NET acceleration correction in inertial frame
-        # Thrust acceleration correction = a_cmd_correction (since gravity is same)
-        # In reference body frame: a_cmd_B_ref = C_BI_ref @ a_cmd_correction
-        C_BI_ref = ref_point.C_IB().T  # Inertial to body
-        a_cmd_B_ref = C_BI_ref @ a_cmd_correction
+        # --- Feedforward gimbal: ZERO for q_des tracking architecture ---
+        # q_des is defined as the attitude that aligns body x-axis with desired thrust direction.
+        # If body perfectly tracks q_des, the thrust vector in body frame is [T, 0, 0], requiring zero gimbal.
+        # The feedforward from outer loop correction is inconsistent with this architecture.
+        # Reference trajectory gimbal (from LCvX) is also zero since LCvX has no attitude dynamics.
+        gimbal_ff_x = 0.0
+        gimbal_ff_y = 0.0
 
-        # For small angles: thrust_vec_B ≈ [T, T*δx, T*δy] (δx=gimbal_x, δy=gimbal_y)
-        # Lateral thrust acceleration = [0, T*δx/m, T*δy/m]
-        # So: δx = a_cmd_B_ref[1] * m / T, δy = a_cmd_B_ref[2] * m / T
-        thrust_mag_ref = ref_point.thrust
-        mass_ref = ref_point.mass
-        if thrust_mag_ref > 1e-3:
-            gimbal_ff_x =  a_cmd_B_ref[1] * mass_ref / thrust_mag_ref  # Body Y -> gimbal_x (yaw)
-            gimbal_ff_y =  a_cmd_B_ref[2] * mass_ref / thrust_mag_ref  # Body Z -> gimbal_y (pitch)
-        else:
-            gimbal_ff_x = 0.0
-            gimbal_ff_y = 0.0
-
-        # Limit feedforward to gimbal authority (anti-windup)
-        gimbal_max_rad = np.radians(self.vehicle.gimbal_max_deg)
-        gimbal_ff_x = np.clip(gimbal_ff_x, -gimbal_max_rad, gimbal_max_rad)
-        gimbal_ff_y = np.clip(gimbal_ff_y, -gimbal_max_rad, gimbal_max_rad)
-
-        # --- Feedback gimbal: PD on attitude error vs q_ref ---
-        # Gimbal mapping (engine at [-10,0,0]):
+        # --- Feedback gimbal: PD on attitude error vs q_des with BLENDED rate tracking/damping ---
+        # Gimbal mapping (engine at [-10,0,0] in FRD body frame):
         #   T_body ≈ [T, T*δx, T*δy] for small angles (δx=gimbal_x, δy=gimbal_y)
         #   M = r × T = [0, +10*T*δy, -10*T*δx]
-        #   → δy (gimbal_y, index 1) controls pitch (My), +δy → +My (pitch DOWN in FRD)
-        #   → δx (gimbal_x, index 0) controls yaw (Mz), +δx → -Mz (yaw LEFT in FRD)
+        #   → δy (gimbal_y, index 1) controls pitch (My): +δy → +My (pitch UP)
+        #   → δx (gimbal_x, index 0) controls yaw (Mz): +δx → -Mz (yaw LEFT)
         #
-        # Feedback signs (FRD: x=forward, y=right, z=down):
-        # Pitch error (body Y): att_err_body[1] > 0 = vehicle pitched UP more than ref
-        #   → need pitch DOWN (nose down) → My > 0 → gimbal_y > 0
-        #   → gimbal_fb_y = +Kp * pitch_err + Kd * pitch_rate_err
-        # Yaw error (body Z): att_err_body[2] > 0 = vehicle yawed RIGHT more than ref
-        #   → need yaw LEFT (nose left) → Mz < 0 → gimbal_x > 0 (since Mz = -10*T*δx)
-        #   → gimbal_fb_x = +Kp * yaw_err + Kd * yaw_rate_err
-        gimbal_fb_y_raw =   self.Kp_gimbal * att_err_body[1] + self.Kd_gimbal * omega_err_body[1]  # pitch -> gimbal_y (POSITIVE)
-        gimbal_fb_x_raw =   self.Kp_gimbal * att_err_body[2] + self.Kd_gimbal * omega_err_body[2]  # yaw -> gimbal_x (POSITIVE)
+        # Attitude error: q_err = q_curr^-1 * q_des (rotation from current to desired body frame)
+        # For Hamilton scalar-first [w, x, y, z] with q_{I←B}:
+        #   qy > 0 → rotation about +y (body Y) → pitch UP (nose from +z/DOWN towards +x/FORWARD)
+        #   qz > 0 → rotation about +z (body Z) → yaw RIGHT (nose from +x/FORWARD towards +y/RIGHT)
+        # att_err_body = 2 * q_err_vec (small angle approx)
+        #   att_err_body[1] > 0 → desired is pitched UP relative to current
+        #   att_err_body[2] > 0 → desired is yawed RIGHT relative to current
+        #
+        # To pitch UP: need My > 0 → δy > 0 → gimbal_y > 0 (POSITIVE for positive pitch error)
+        # To yaw RIGHT: need Mz > 0 → δx < 0 → gimbal_x < 0 (NEGATIVE for positive yaw error)
+        #
+        # BLENDED: Kp * att_err + Kd * (blend * omega_err - (1-blend) * omega_curr)
+        # = Kp * att_err + Kd * (blend * omega_des - omega_curr)
+        # This gives partial rate tracking feedforward while maintaining damping stability
+        gimbal_fb_y_raw =  +self.Kp_gimbal * att_err_body[1] + self.Kd_gimbal * (blend * omega_err_body[1] - (1.0 - blend) * omega_curr[1])
+        gimbal_fb_x_raw =  -self.Kp_gimbal * att_err_body[2] - self.Kd_gimbal * (blend * omega_err_body[2] - (1.0 - blend) * omega_curr[2])
 
         # Anti-windup: limit feedback to full gimbal authority
         gimbal_fb_max = np.radians(self.vehicle.gimbal_max_deg)
@@ -465,7 +512,7 @@ class TVLQR:
         self.gimbal_fb_integral[1] += -fb_sat_y * self.dt
         self.gimbal_fb_integral = np.clip(self.gimbal_fb_integral, -gimbal_fb_max, gimbal_fb_max)
 
-        # --- Reference trajectory feedforward gimbal ---
+        # --- Reference trajectory gimbal feedforward (for initial trim) ---
         gimbal_ref_x = ref_point.gimbal[0]
         gimbal_ref_y = ref_point.gimbal[1]
 
@@ -492,8 +539,8 @@ class TVLQR:
                 gimbal_des[:2] = self.gimbal_cmd_prev[:2] + scale * dgimbal[:2]
         self.gimbal_cmd_prev = gimbal_des.copy()
 
-        # Thrust command: use REFERENCE thrust magnitude (outer loop correction via gimbal)
-        thrust_mag_des = ref_point.thrust
+        # Thrust command: use COMPUTED thrust magnitude from outer loop (thrust_accel_des_I * mass)
+        thrust_mag_des = np.linalg.norm(thrust_accel_des_I) * ref_point.mass
         thrust_mag_des = np.clip(thrust_mag_des, self.vehicle.thrust_min, self.vehicle.thrust_max)
 
         thrust_range = self.vehicle.thrust_max - self.vehicle.thrust_min
@@ -511,7 +558,7 @@ class TVLQR:
             C_IB_curr = quat_to_dcm(q_curr)
             x_body_I = C_IB_curr[:, 0]
             tilt = np.degrees(np.arccos(np.clip(x_body_I[0], -1, 1)))
-            print(f"  [TVLQR] t={current_time:.1f}: q_ref={q_ref}, q_curr={q_curr}, att_err_body={np.degrees(att_err_body)}, omega_err_body={np.degrees(omega_err_body)}, gimbal_fb=[{np.degrees(gimbal_fb_x):.1f},{np.degrees(gimbal_fb_y):.1f}]deg, gimbal_ff=[{np.degrees(gimbal_ff_x):.1f},{np.degrees(gimbal_ff_y):.1f}]deg, gimbal_ref=[{np.degrees(gimbal_ref_x):.1f},{np.degrees(gimbal_ref_y):.1f}]deg, tilt={tilt:.1f}deg, thrust={thrust_mag_des:.0f}")
+            print(f"  [TVLQR] t={current_time:.1f}: q_des={q_des}, q_curr={q_curr}, att_err_body={np.degrees(att_err_body)}, omega_err_body={np.degrees(omega_err_body)}, gimbal_fb=[{np.degrees(gimbal_fb_x):.1f},{np.degrees(gimbal_fb_y):.1f}]deg, gimbal_ff=[{np.degrees(gimbal_ff_x):.1f},{np.degrees(gimbal_ff_y):.1f}]deg, gimbal_ref=[{np.degrees(gimbal_ref_x):.1f},{np.degrees(gimbal_ref_y):.1f}]deg, tilt={tilt:.1f}deg, thrust={thrust_mag_des:.0f}")
 
         return thrust_cmd, gimbal_cmd
 

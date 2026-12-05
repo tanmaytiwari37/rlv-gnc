@@ -112,14 +112,15 @@ def main() -> int:
     # --- 3. Frame convention: UEN or NED? ---
     print("\n  3. Inertial frame convention (from dynamics/gravity):")
     # Check gravity vector in dynamics
-    from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode
+    from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode, IDX_MASS
     from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig
 
     vehicle = VehicleConfig()
     env = EnvironmentConfig()
-    state = np.zeros(13)
+    state = np.zeros(14)  # 14 states: pos(3), vel(3), quat(4), omega(3), mass(1)
     state[IDX_QUAT] = [1.0, 0.0, 0.0, 0.0]
     state[0] = 1000.0  # altitude
+    state[IDX_MASS] = vehicle.mass_wet  # mass
     control = np.array([0.0, 0.0, 0.0, 0.0])  # no thrust, no gimbal
     xdot = rigid_body_ode(state, control, 0.0, vehicle, env, 0.0, np.zeros(3), 0.0, np.zeros(3))
     accel = xdot[3:6]

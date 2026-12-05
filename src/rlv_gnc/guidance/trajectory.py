@@ -7,7 +7,7 @@ Provides classes for representing and manipulating reference trajectories.
 import numpy as np
 from dataclasses import dataclass
 from typing import Optional
-from ..core.quaternion import quat_to_dcm
+from ..core.quaternion import quat_to_dcm, quat_between_vectors
 
 
 @dataclass
@@ -90,20 +90,77 @@ class Trajectory:
 
     @classmethod
     def from_lcvx_solution(cls, result: dict) -> "Trajectory":
-        """Create trajectory from LCvx 3-DOF solution (no attitude)."""
-        N = result['position'].shape[1]
-        time = result['time_nodes']
+        """Create trajectory from LCvx 3-DOF solution (no attitude).
+
+        Builds q_ref by FOH interpolation of thrust direction between nodes:
+        - Thrust acceleration u = thrust/mass at nodes
+        - Interpolate u linearly between nodes
+        - q_ref = quat_between_vectors([1,0,0], u/||u||)
+        - omega = 0 (pure rate damping in controller)
+        """
+        time_nodes = result['time_nodes']
         position = result['position']
         velocity = result['velocity']
         mass = result['mass']
-        thrust_mag = result['thrust_mag']
+        thrust_vec = result['thrust']      # (3, N_intervals) thrust vector in inertial frame
+        thrust_mag = result['thrust_mag']  # (N_intervals,) thrust magnitude
 
-        # For 3-DOF, we don't have attitude - create dummy
-        quaternion = np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (N, 1)).T
-        omega = np.zeros((3, N))
-        gimbal = np.zeros((3, N))
+        # Number of LCvX intervals (not nodes)
+        N_intervals = thrust_vec.shape[1]  # = len(time_nodes) - 1
 
-        return cls(time, position, velocity, quaternion, omega, thrust_mag, gimbal, mass)
+        # Compute thrust acceleration at intervals: u = thrust / mass_at_interval_start
+        # result['mass'] is (N_intervals+1,) mass at nodes
+        u_nodes = thrust_vec / mass[:-1]  # (3, N_intervals) thrust acceleration at intervals
+
+        # Build dense trajectory at control rate (50 Hz)
+        control_rate = 50.0
+        dt_c = 1.0 / control_rate
+        # Exclude final node time to avoid indexing issues at boundary
+        t_dense = np.arange(0, time_nodes[-1], dt_c)
+        N_d = len(t_dense)
+
+        pos_d = np.zeros((3, N_d))
+        vel_d = np.zeros((3, N_d))
+        mass_d = np.zeros(N_d)
+        thrust_mag_d = np.zeros(N_d)
+        q_ref_d = np.zeros((4, N_d))
+        omega_des_d = np.zeros((3, N_d))
+        gimbal_des_d = np.zeros((3, N_d))
+
+        for i, t in enumerate(t_dense):
+            # Find LCvX node interval
+            idx = np.searchsorted(time_nodes, t, side='right') - 1
+            # Clamp to valid interval indices [0, N_intervals-2] for interpolation
+            # (need idx+1 <= N_intervals-1 for u_nodes access)
+            idx = max(0, min(idx, N_intervals - 2))
+            dt_node = time_nodes[idx+1] - time_nodes[idx]
+            frac = (t - time_nodes[idx]) / dt_node if dt_node > 1e-9 else 0.0
+
+            # Linear interpolation of state (FOH)
+            pos_d[:, i] = position[:, idx] + frac * (position[:, idx+1] - position[:, idx])
+            vel_d[:, i] = velocity[:, idx] + frac * (velocity[:, idx+1] - velocity[:, idx])
+            mass_d[i] = mass[idx] + frac * (mass[idx+1] - mass[idx])
+
+            # FOH thrust acceleration: linearly interpolate u between intervals
+            # u_nodes has N_intervals columns, idx is in [0, N_intervals-2]
+            u_interp = u_nodes[:, idx] + frac * (u_nodes[:, idx+1] - u_nodes[:, idx])
+            u_mag = np.linalg.norm(u_interp)
+
+            if u_mag > 1e-6:
+                th_dir = u_interp / u_mag
+            else:
+                th_dir = np.array([1., 0., 0.])
+
+            # Thrust magnitude at this time
+            thrust_mag_d[i] = u_mag * mass_d[i]
+
+            # q_ref from interpolated thrust direction (continuous across nodes)
+            q_ref_d[:, i] = quat_between_vectors(np.array([1., 0., 0.]), th_dir)
+
+            # omega_des = 0 (pure rate damping in controller)
+            omega_des_d[:, i] = np.array([0., 0., 0.])
+
+        return cls(t_dense, pos_d, vel_d, q_ref_d, omega_des_d, thrust_mag_d, gimbal_des_d, mass_d)
 
     def interpolate(self, t: float) -> TrajectoryPoint:
         """Interpolate trajectory at time t."""

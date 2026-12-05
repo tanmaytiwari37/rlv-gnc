@@ -242,97 +242,59 @@ def main() -> int:
         )),
     ]
 
-    # --- 1. TV-LQR Jacobians ---
-    print("\n  1. TV-LQR Jacobians (linearize_dynamics):")
+    # --- 1. TV-LQR Jacobians (outer loop: position/velocity only) ---
+    print("\n  1. TV-LQR Jacobians (linearize_outer_dynamics):")
 
-    t = 0.0
-    rho = 1.225
-    wind = np.zeros(3)
     dt = 1.0 / control_cfg.control_rate  # 0.02s for 50Hz
 
     for name, ref_point in test_states:
         print(f"\n    Test state: {name}")
 
-        # Get TV-LQR linearization (returns discrete-time Ad, Bd)
-        Ad_tvlqr, Bd_tvlqr = tvlqr.linearize_dynamics(ref_point, vehicle)
+        # Get TV-LQR linearization (returns discrete-time Ad (6x6), Bd (6x3) for outer loop)
+        # TV-LQR uses a simplified double-integrator model: r_dot = v, v_dot = u (net accel)
+        Ad_tvlqr, Bd_tvlqr = tvlqr.linearize_outer_dynamics(ref_point, vehicle)
 
-        # Create 12-state MRP representation for FD using ref_point's control and mass
-        q_ref = ref_point.q_IB
-        q0 = q_ref[0]
-        sigma_ref = q_ref[1:] / (1 + q0) if q0 > 0 else q_ref[1:] / (1 - q0)
+        # Expected structure for double integrator:
+        # Continuous A = [[0, I], [0, 0]] (6x6)
+        # Continuous B = [[0], [I]] (6x3) - u is net acceleration in inertial frame
+        # Discrete: Ad = I + dt*A, Bd = dt*B
+        A_cont_expected = np.zeros((6, 6))
+        A_cont_expected[0:3, 3:6] = np.eye(3)  # dr/dv = I
+        B_cont_expected = np.zeros((6, 3))
+        B_cont_expected[3:6, 0:3] = np.eye(3)  # dv/du = I
 
-        x_mrp = np.concatenate([
-            ref_point.r_I,
-            ref_point.v_I,
-            sigma_ref,
-            ref_point.omega_B
-        ])
-
-        # Reference control from trajectory point - MATCH TV-LQR's convention
-        # TV-LQR uses: thrust_cmd = thrust / thrust_max (NOT normalized to [thrust_min, thrust_max])
-        u_ref = np.array([
-            ref_point.thrust / vehicle.thrust_max,  # Match TV-LQR convention
-            ref_point.gimbal[0],
-            ref_point.gimbal[1],
-            ref_point.gimbal[2],
-        ])
-
-        # Get FD Jacobian for 12-state MRP (continuous-time)
-        A_fd_cont, B_fd_cont = finite_diff_jacobian_12(
-            mrp_state_derivative, x_mrp, u_ref, t, vehicle, env, rho, wind
-        )
-
-        # Discretize FD matrices using same dt as TV-LQR (FOH: Ad = I + dt*A, Bd = dt*B)
-        n = 12
-        A_fd = np.eye(n) + dt * A_fd_cont
-        B_fd = dt * B_fd_cont
+        Ad_expected = np.eye(6) + dt * A_cont_expected
+        Bd_expected = dt * B_cont_expected
 
         print(f"    TV-LQR Ad shape: {Ad_tvlqr.shape}, Bd shape: {Bd_tvlqr.shape}")
-        print(f"    FD Ad shape: {A_fd.shape}, Bd shape: {B_fd.shape}")
+        print(f"    Expected Ad shape: {Ad_expected.shape}, Bd shape: {Bd_expected.shape}")
 
-        max_A, max_B = compare_jacobians(Ad_tvlqr, Bd_tvlqr, A_fd, B_fd, f"TV-LQR ({name})")
+        max_A, max_B = compare_jacobians(Ad_tvlqr, Bd_tvlqr, Ad_expected, Bd_expected, f"TV-LQR ({name})")
 
         if max_A > 1e-2 or max_B > 1e-2:
             all_passed = False
             print_fail_causes([
-                f"rlv_gnc/control/tv_lqr.py: linearize_dynamics Jacobian mismatch for {name}",
-                "Linearization point or method differs from FD",
-                "Check FOH discretization vs continuous FD"
+                f"rlv_gnc/control/tv_lqr.py: linearize_outer_dynamics structure mismatch for {name}",
+                "Expected double-integrator structure: A=[[0,I],[0,0]], B=[[0],[I]]",
+                "Check linearize_outer_dynamics implementation"
             ])
 
-    # --- 2. Detailed block comparison at one state ---
+    # --- 2. Detailed block comparison at one state (outer loop only) ---
     print("\n  2. Detailed Block Analysis (Tilted Descent state):")
     ref_point = test_states[1][1]
-    q_ref = ref_point.q_IB
-    q0 = q_ref[0]
-    sigma_ref = q_ref[1:] / (1 + q0) if q0 > 0 else q_ref[1:] / (1 - q0)
 
-    x_mrp = np.concatenate([
-        ref_point.r_I,
-        ref_point.v_I,
-        sigma_ref,
-        ref_point.omega_B
-    ])
+    A_tvlqr, B_tvlqr = tvlqr.linearize_outer_dynamics(ref_point, vehicle)
 
-    A_tvlqr, B_tvlqr = tvlqr.linearize_dynamics(ref_point, vehicle)
+    # Expected structure for double integrator
+    dt = 1.0 / control_cfg.control_rate
+    A_cont_expected = np.zeros((6, 6))
+    A_cont_expected[0:3, 3:6] = np.eye(3)
+    B_cont_expected = np.zeros((6, 3))
+    B_cont_expected[3:6, 0:3] = np.eye(3)
+    Ad_expected = np.eye(6) + dt * A_cont_expected
+    Bd_expected = dt * B_cont_expected
 
-    # Use same control convention as TV-LQR
-    u_ref = np.array([
-        ref_point.thrust / vehicle.thrust_max,  # Match TV-LQR convention
-        ref_point.gimbal[0],
-        ref_point.gimbal[1],
-        ref_point.gimbal[2],
-    ])
-
-    A_fd_cont, B_fd_cont = finite_diff_jacobian_12(
-        mrp_state_derivative, x_mrp, u_ref, t, vehicle, env, rho, wind
-    )
-    # Discretize
-    n = 12
-    A_fd = np.eye(n) + dt * A_fd_cont
-    B_fd = dt * B_fd_cont
-
-    compare_jacobians(A_tvlqr, B_tvlqr, A_fd, B_fd, "TV-LQR Detailed")
+    compare_jacobians(A_tvlqr, B_tvlqr, Ad_expected, Bd_expected, "TV-LQR Detailed")
 
     # --- 3. Save comparison plot ---
     print("\n  3. Saving Jacobian comparison plot...")
@@ -340,8 +302,17 @@ def main() -> int:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    # Use expected matrices for FD reference
+    dt = 1.0 / control_cfg.control_rate
+    A_cont_expected = np.zeros((6, 6))
+    A_cont_expected[0:3, 3:6] = np.eye(3)
+    B_cont_expected = np.zeros((6, 3))
+    B_cont_expected[3:6, 0:3] = np.eye(3)
+    Ad_expected = np.eye(6) + dt * A_cont_expected
+    Bd_expected = dt * B_cont_expected
+
     fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-    fig.suptitle("Jacobian Comparison: TV-LQR Analytic vs Finite Difference")
+    fig.suptitle("Jacobian Comparison: TV-LQR Analytic vs Expected Double Integrator")
 
     # A matrix heatmap
     ax = axes[0, 0]
@@ -352,15 +323,15 @@ def main() -> int:
     plt.colorbar(im, ax=ax)
 
     ax = axes[0, 1]
-    im = ax.imshow(np.abs(A_fd), aspect='auto', cmap='viridis')
-    ax.set_title('|A_FD|')
+    im = ax.imshow(np.abs(Ad_expected), aspect='auto', cmap='viridis')
+    ax.set_title('|A_expected|')
     ax.set_xlabel('State')
     ax.set_ylabel('State')
     plt.colorbar(im, ax=ax)
 
     # Relative error
     ax = axes[1, 0]
-    A_rel = np.abs(A_tvlqr - A_fd) / (np.abs(A_fd) + 1e-12)
+    A_rel = np.abs(A_tvlqr - Ad_expected) / (np.abs(Ad_expected) + 1e-12)
     im = ax.imshow(np.clip(A_rel, 0, 1), aspect='auto', cmap='hot', vmax=1)
     ax.set_title('|A_rel| (clipped at 1)')
     ax.set_xlabel('State')
@@ -369,7 +340,7 @@ def main() -> int:
 
     # B matrix
     ax = axes[1, 1]
-    B_rel = np.abs(B_tvlqr - B_fd) / (np.abs(B_fd) + 1e-12)
+    B_rel = np.abs(B_tvlqr - Bd_expected) / (np.abs(Bd_expected) + 1e-12)
     im = ax.imshow(np.clip(B_rel, 0, 1), aspect='auto', cmap='hot', vmax=1)
     ax.set_title('|B_rel| (clipped at 1)')
     ax.set_xlabel('Control')
