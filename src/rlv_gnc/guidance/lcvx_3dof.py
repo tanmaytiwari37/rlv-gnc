@@ -61,7 +61,7 @@ class LCvX3DOF:
 
     FOH Discretization (trapezoidal rule for double integrator):
     v_{k+1} = v_k + dt/2 * (u_k + u_{k+1}) + g * dt
-    r_{k+1} = r_k + dt * v_k + dt^2/2 * (u_k/3 + u_{k+1}/6) + dt^2/2 * g
+    r_{k+1} = r_k + dt * v_k + dt^2 * (u_k/3 + u_{k+1}/6) + dt^2/2 * g
 
     Thrust-direction rate constraint:
     ||u_{k+1} - u_k|| <= du_max
@@ -189,7 +189,7 @@ class LCvX3DOF:
             if k < N - 1:
                 u_k1 = u[:, k+1]
                 constraints.append(v[:, k+1] == v[:, k] + dt/2 * (u_k + u_k1) + self.g_vec * dt)
-                constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k] + dt**2/2 * (u_k/3 + u_k1/6) + self.g_vec * dt**2/2)
+                constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k] + dt**2 * (u_k/3 + u_k1/6) + self.g_vec * dt**2/2)
             else:
                 # Last step: no u_{N}, use zero-order hold (or could use u_{N-1})
                 # For consistency with FOH, use u_k for the last interval
