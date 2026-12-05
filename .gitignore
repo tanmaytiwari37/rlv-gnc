@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+logs/
+runs/
+*.h5
+*.npz
+__pycache__/
+*.nbi
+*.nbc
