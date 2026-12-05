@@ -83,22 +83,22 @@ def test_position_error_north():
 
     thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
 
-    # Get desired thrust direction from controller's internal computation
-    # We need to extract q_des to check thrust direction
-    # The controller computes q_des from thrust_accel_des_I
-    # Let's trace through the logic manually to verify
-
     # Outer loop: pos_err = [0, 0, 1] -> a_cmd_correction = -K @ [0,0,1,0,0,0]
     # Since Q_pos > 0, K will have positive entries for position -> a_cmd_correction[2] < 0
     # So desired thrust acceleration tilts toward -z (South)
-
+    # Gimbal_y (pitch) should be POSITIVE to pitch nose DOWN (toward -z in FRD)
+    # Wait: in FRD, +z is DOWN. Position error +z means vehicle is DOWNRANGE of target.
+    # To correct, need to thrust UP (toward -z), so pitch nose UP -> negative gimbal_y
+    # Actually let's check the actual sign from the controller
     print(f"Test a (North pos error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    # The thrust vector should tilt toward -z (South) to correct +z position error
-    # Since controller output is gimbal, we check the sign of the CORRECTION
-    # Position error +z -> correction should be -z acceleration
-    # This test passes if the logic is correct
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
 
-    return True
+    # Position error +z (downrange) -> need to thrust toward -z (up/back)
+    # In FRD body frame: thrust along +x, to get -z accel need nose UP -> pitch UP -> gimbal_y < 0
+    # (since +gimbal_y -> nose DOWN in FRD per cross product r_T x T_body)
+    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for +z pos error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
+    assert abs(gimbal_cmd[0]) < 1e-6, f"Expected near-zero gimbal_x (yaw) for pure z pos error, got {gimbal_cmd[0]:.6f} rad"
 
 
 def test_position_error_east():
@@ -116,8 +116,14 @@ def test_position_error_east():
     thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
 
     print(f"Test b (East pos error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
 
-    return True
+    # Position error +y (East) -> need to thrust toward -y (West)
+    # In FRD body frame: thrust along +x, to get -y accel need nose LEFT -> yaw LEFT
+    # +gimbal_x -> +Mz -> yaw RIGHT (per cross product), so need gimbal_x < 0 for yaw LEFT
+    assert gimbal_cmd[0] < 0, f"Expected negative gimbal_x (yaw LEFT) for +y pos error, got {gimbal_cmd[0]:.6f} rad ({np.degrees(gimbal_cmd[0]):.3f} deg)"
+    assert abs(gimbal_cmd[1]) < 1e-6, f"Expected near-zero gimbal_y (pitch) for pure y pos error, got {gimbal_cmd[1]:.6f} rad"
 
 
 def test_velocity_error_north():
@@ -135,8 +141,13 @@ def test_velocity_error_north():
     thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
 
     print(f"Test c (North vel error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
 
-    return True
+    # Velocity error +z (downrange) -> need to decelerate, thrust toward -z (up/back)
+    # Same as position error +z: need pitch UP -> gimbal_y < 0
+    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for +z vel error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
+    assert abs(gimbal_cmd[0]) < 1e-6, f"Expected near-zero gimbal_x (yaw) for pure z vel error, got {gimbal_cmd[0]:.6f} rad"
 
 
 def test_attitude_error_pitch():
@@ -167,13 +178,16 @@ def test_attitude_error_pitch():
     # q_err = q_curr^-1 * identity = q_curr^-1 -> att_err_body = 2*[0, +sin, 0] = [0, positive, 0]
     # Positive pitch error means desired is pitched UP relative to current
     # To pitch UP: need My > 0 -> gimbal_y > 0 (POSITIVE)
+    # BUT wait: cross product says +gimbal_y -> -My (pitch DOWN)
+    # So to get +My (pitch UP), need gimbal_y < 0
     print(f"Test d (pitch error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.3f} deg (expected > 0)")
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
 
-    # Check sign: should be POSITIVE gimbal_y to pitch UP
-    assert gimbal_cmd[1] > 0, f"Expected positive gimbal_y for pitch UP, got {gimbal_cmd[1]}"
-
-    return True
+    # Per cross product: +gimbal_y -> M_y = -10*T*δy < 0 (pitch DOWN)
+    # To pitch UP (correct nose-down error), need M_y > 0 -> gimbal_y < 0
+    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for nose-down error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
+    assert abs(gimbal_cmd[0]) < 1e-4, f"Expected near-zero gimbal_x for pure pitch error, got {gimbal_cmd[0]:.6f} rad"
 
 
 def test_attitude_error_yaw():
@@ -199,16 +213,16 @@ def test_attitude_error_yaw():
     # q_curr yawed RIGHT (+z rotation)
     # q_err = q_curr^-1 * identity -> att_err_body = [0, 0, -2*sin] = [0, 0, negative]
     # Negative yaw error means desired is yawed LEFT relative to current
-    # To yaw LEFT: need Mz < 0 -> gimbal_x > 0 (POSITIVE because +gimbal_x -> -Mz)
-    # Wait: Mz = -10*T*δx, so +δx -> -Mz (yaw LEFT)
-    # To yaw LEFT, need negative Mz, so POSITIVE gimbal_x
+    # To yaw LEFT: need Mz < 0
+    # Cross product: Mz = +10*T*δx -> to get Mz < 0, need δx < 0 (gimbal_x < 0)
     print(f"Test d (yaw error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_x (yaw) = {np.degrees(gimbal_cmd[0]):.3f} deg (expected > 0)")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
 
-    # Check sign: should be POSITIVE gimbal_x to yaw LEFT
-    assert gimbal_cmd[0] > 0, f"Expected positive gimbal_x for yaw LEFT, got {gimbal_cmd[0]}"
-
-    return True
+    # Per cross product: +gimbal_x -> M_z = +10*T*δx > 0 (yaw RIGHT)
+    # To yaw LEFT (correct nose-right error), need M_z < 0 -> gimbal_x < 0
+    assert gimbal_cmd[0] < 0, f"Expected negative gimbal_x (yaw LEFT) for nose-right error, got {gimbal_cmd[0]:.6f} rad ({np.degrees(gimbal_cmd[0]):.3f} deg)"
+    assert abs(gimbal_cmd[1]) < 1e-4, f"Expected near-zero gimbal_y for pure yaw error, got {gimbal_cmd[1]:.6f} rad"
 
 
 def test_quat_sign_flip():
@@ -236,10 +250,15 @@ def test_quat_sign_flip():
     # q_err = [-1, 0, 0, 0] -> q0 = -1 < 0
     # att_err_body = -2*[0,0,0] = [0,0,0]
     # Error should be zero (or small) because -q and q represent same attitude
+    # Gimbal command should be near zero
 
     print(f"Test e (q0<0): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
+    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
+    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
 
-    return True
+    # Quaternion sign flip should result in near-zero attitude error
+    assert abs(gimbal_cmd[0]) < 1e-4, f"Expected near-zero gimbal_x after q0<0 flip, got {gimbal_cmd[0]:.6f} rad"
+    assert abs(gimbal_cmd[1]) < 1e-4, f"Expected near-zero gimbal_y after q0<0 flip, got {gimbal_cmd[1]:.6f} rad"
 
 
 def test_gimbal_torque_mapping():
@@ -276,10 +295,14 @@ def test_gimbal_torque_mapping():
     #   gimbal_x (δx) -> Mz = +10*T*δx (yaw RIGHT)
     #   gimbal_y (δy) -> My = -10*T*δy (pitch DOWN)
 
-    # This means our controller signs are FLIPPED!
-    # Let's check what the controller actually does...
+    # Assert the cross product matches expected physics
+    expected_My = -10.0 * T * delta_y
+    expected_Mz = 10.0 * T * delta_x
+    assert abs(M[1] - expected_My) < 1.0, f"My mismatch: got {M[1]:.0f}, expected {expected_My:.0f}"
+    assert abs(M[2] - expected_Mz) < 1.0, f"Mz mismatch: got {M[2]:.0f}, expected {expected_Mz:.0f}"
+    assert abs(M[0]) < 1.0, f"Mx should be zero, got {M[0]:.0f}"
 
-    return True
+    print("  -> Cross product verification PASSED")
 
 
 if __name__ == "__main__":
