@@ -64,18 +64,11 @@ def main() -> int:
     ref = Trajectory.from_lcvx_solution(lcvx_res)
 
     # --- 3. CascadeController with derived gains ---
-    I_pitch = vehicle.inertia_wet[1]; T_nom = 200000.0
-    gmax = np.radians(vehicle.gimbal_max_deg)
-    alpha_max = 10.0 * T_nom * gmax / I_pitch
-    wn = np.sqrt(alpha_max / gmax)  # ~0.7 rad/s
-    zeta = 0.8
-    Kp = I_pitch * wn**2 / (10.0 * T_nom)
-    Kd = 2 * zeta * wn * I_pitch / (10.0 * T_nom)
-    print(f"\n2. CascadeController: wn={wn:.3f}, Kp={Kp:.3f}, Kd={Kd:.3f}")
+    print(f"\n2. CascadeController: omega_inner=0.7, zeta_inner=0.8")
 
     cascade_cfg = CascadeConfig(
         omega_outer=0.2, zeta_outer=0.8,
-        Kp_gimbal=Kp, Kd_gimbal=Kd,
+        omega_inner=0.7, zeta_inner=0.8,
         control_rate=control_cfg.control_rate,
         max_accel_rate=1.0, gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s
     )
@@ -106,7 +99,12 @@ def main() -> int:
     # Detailed logging at every control step for t in [8.5, 10.5]
     detailed_log = []
     t = 0.0; t_cmd = dt_c; t_log = 0.0
-    th_cmd = th_mag_0 / vehicle.thrust_max; gim_cmd = np.zeros(3)
+    # Proper normalized thrust command
+    th_cmd = (th_mag_0 - vehicle.thrust_min) / (vehicle.thrust_max - vehicle.thrust_min)
+    gim_cmd = np.zeros(3)
+
+    # Track previous omega for omega_dot_meas
+    omega_prev = x[IDX_OMEGA].copy()
 
     while t < 90.0 and x[IDX_POS][0] > 0.0:
         # Plant
@@ -169,19 +167,31 @@ def main() -> int:
 
                 omega_err_body = omega_des - omega_curr
 
-                # Gimbal terms
-                Kp_g = ctrl.Kp_gimbal
-                Kd_g = ctrl.Kd_gimbal
+                # Gimbal terms (effective gains computed per-call in controller)
+                # Get effective Kp, Kd from current mass/inertia
+                from rlv_gnc.dynamics.rigid_body_6dof import compute_inertia, IDX_MASS
+                mass_curr = x[IDX_MASS]
+                I = compute_inertia(mass_curr, vehicle.mass_wet, vehicle.mass_dry,
+                                    np.array(vehicle.inertia_wet), np.array(vehicle.inertia_dry))
+                l = -vehicle.engine_offset[0]
+                # Approximate thrust from reference trajectory
+                thrust_mag_des = rp.thrust
+                thrust_mag_des = np.clip(thrust_mag_des, vehicle.thrust_min, vehicle.thrust_max)
+                T_cmd = thrust_mag_des
+                a_eff_pitch = l * T_cmd / I[1]
+                Kp_eff = 0.7**2 / a_eff_pitch
+                Kd_eff = 2.0 * 0.8 * 0.7 / a_eff_pitch
+
                 pitch_err_deg = np.degrees(att_err_body[1])
                 yaw_err_deg = np.degrees(att_err_body[2])
-                Kp_term = Kp_g * pitch_err_deg  # deg
-                Kd_term = -Kd_g * (omega_err_body[1])  # deg (since blend=0, uses omega_curr)
-                # Actually Kd term: -Kd * (blend*omega_err - (1-blend)*omega_curr) = -Kd * (-omega_curr) = Kd * omega_curr when blend=0
-                # Wait, in code: gimbal_fb_y_raw = Kp * att_err[1] + Kd * (blend*omega_err[1] - (1-blend)*omega_curr[1])
-                # With blend=0: = Kp*att_err[1] + Kd*(-omega_curr[1]) = Kp*att_err[1] - Kd*omega_curr[1]
-                # omega_err = omega_des - omega_curr, so -Kd*omega_curr = Kd*(omega_err - omega_des)
-                # But let's just compute what the code computes
-                Kd_term_actual = -Kd_g * (-omega_curr[1]) if hasattr(ctrl, 'blend') and ctrl.blend == 0 else Kd_g * omega_err_body[1]
+                Kp_term = Kp_eff * pitch_err_deg  # deg
+                Kd_term = -Kd_eff * omega_curr[1] * (180/np.pi)  # deg (blend=0)
+
+                # New columns for detailed log
+                gim_act_y_deg = np.degrees(gim_act[1])
+                th_act_kN = th_act / 1000.0
+                omega_dot_meas = (omega_curr[1] - omega_prev[1]) / dt_c * (180/np.pi)  # deg/s^2
+                omega_dot_pred = l * th_act * gim_act[1] / I[1] * (180/np.pi)  # deg/s^2
 
                 detailed_log.append({
                     't': t,
@@ -191,10 +201,17 @@ def main() -> int:
                     'omega_des_y': np.degrees(omega_des[1]),
                     'omega_curr_y': np.degrees(omega_curr[1]),
                     'pitch_err_deg': pitch_err_deg,
-                    'Kp_term': Kp_g * pitch_err_deg,
-                    'Kd_term': -Kd_g * omega_curr[1] * (180/np.pi),  # deg
+                    'Kp_term': Kp_term,
+                    'Kd_term': Kd_term,
                     'gimbal_y_deg': np.degrees(gim_cmd[1]),
+                    'gim_act_y_deg': gim_act_y_deg,
+                    'th_act_kN': th_act_kN,
+                    'omega_dot_meas': omega_dot_meas,
+                    'omega_dot_pred': omega_dot_pred,
                 })
+
+                # Update previous omega for next control step
+                omega_prev = omega_curr.copy()
 
         # Log at 1 Hz
         if t >= t_log - dt_p/2:
@@ -223,7 +240,7 @@ def main() -> int:
             tilt_act = np.degrees(np.arccos(np.clip(d_act[0], -1, 1)))
 
             gim_deg = np.degrees(gim_cmd)
-            th_kN = th_cmd * vehicle.thrust_max / 1000.0
+            th_kN = th_act / 1000.0  # actual actuator thrust
             Knorm = 0.0  # no gain schedule for PD outer loop
 
             # q_err sign (vs q_ref)
@@ -252,7 +269,7 @@ def main() -> int:
     else:
         tilt_cmd = tilt_ref
     C_act = quat_to_dcm(q_curr); tilt_act = np.degrees(np.arccos(np.clip(C_act[:,0][0], -1, 1)))
-    gim_deg = np.degrees(gim_cmd); th_kN = th_cmd * vehicle.thrust_max / 1000.0
+    gim_deg = np.degrees(gim_cmd); th_kN = th_act / 1000.0  # actual actuator thrust
     Knorm = 0.0
     q_err = quat_error(q_curr, q_ref_now); dq0_sign = "+" if q_err[0] >= 0 else "-"
     gmax_deg = vehicle.gimbal_max_deg
@@ -264,13 +281,13 @@ def main() -> int:
 
     # Print detailed control-step log for diagnostic window
     if detailed_log:
-        print("\n" + "="*140)
+        print("\n" + "="*200)
         print("DETAILED CONTROL-STEP LOG (t=8.5 to 10.5 s, every 0.02 s):")
-        print(f"{'t':>5}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'omega_des':>9}  {'omega_curr':>10}  {'pitch_err':>9}  {'Kp*err':>8}  {'Kd*omega':>9}  {'gimbal_y':>8}")
-        print(f"{'[s]':>5}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg/s]':>9}  {'[deg/s]':>10}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[deg]':>8}")
-        print("-"*140)
+        print(f"{'t':>5}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'omega_des':>9}  {'omega_curr':>10}  {'pitch_err':>9}  {'Kp*err':>8}  {'Kd*omega':>9}  {'gimbal_y':>8}  {'gim_act_y':>9}  {'th_act':>7}  {'omega_d_meas':>11}  {'omega_d_pred':>11}")
+        print(f"{'[s]':>5}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg/s]':>9}  {'[deg/s]':>10}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[kN]':>7}  {'[deg/s^2]':>11}  {'[deg/s^2]':>11}")
+        print("-"*200)
         for d in detailed_log:
-            print(f"{d['t']:5.2f}  {d['tilt_ref']:8.2f}  {d['tilt_cmd']:8.2f}  {d['tilt_act']:8.2f}  {d['omega_des_y']:9.2f}  {d['omega_curr_y']:10.2f}  {d['pitch_err_deg']:9.2f}  {d['Kp_term']:8.2f}  {d['Kd_term']:9.2f}  {d['gimbal_y_deg']:8.2f}")
+            print(f"{d['t']:5.2f}  {d['tilt_ref']:8.2f}  {d['tilt_cmd']:8.2f}  {d['tilt_act']:8.2f}  {d['omega_des_y']:9.2f}  {d['omega_curr_y']:10.2f}  {d['pitch_err_deg']:9.2f}  {d['Kp_term']:8.2f}  {d['Kd_term']:9.2f}  {d['gimbal_y_deg']:8.2f}  {d['gim_act_y_deg']:9.2f}  {d['th_act_kN']:7.2f}  {d['omega_dot_meas']:11.2f}  {d['omega_dot_pred']:11.2f}")
 
     # --- 5. Print 1 Hz table ---
     print("\n" + "="*130)
