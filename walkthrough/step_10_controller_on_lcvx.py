@@ -70,7 +70,8 @@ def main() -> int:
         omega_outer=0.2, zeta_outer=0.8,
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=control_cfg.control_rate,
-        max_accel_rate=1.0, gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s
+        max_accel_rate=1.0, gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s,
+        terminal_altitude=5.0, v_td=-0.75, k_v=1.0
     )
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
     ctrl.set_reference_trajectory(ref)

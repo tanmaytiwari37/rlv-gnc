@@ -73,23 +73,28 @@ def gimbal_dynamics(gimbal_cmd: np.ndarray, gimbal_prev: np.ndarray,
     gimbal_actual = np.empty(3)
 
     for i in range(3):
-        # Rate limit the command
-        max_delta = gimbal_rate_max * dt
-        delta_cmd = gimbal_cmd[i] - gimbal_prev[i]
+        # Clamp command to authority
+        cmd = gimbal_cmd[i]
+        if cmd > gimbal_max:
+            cmd = gimbal_max
+        elif cmd < -gimbal_max:
+            cmd = -gimbal_max
 
-        if delta_cmd > max_delta:
-            gimbal_cmd_limited = gimbal_prev[i] + max_delta
-        elif delta_cmd < -max_delta:
-            gimbal_cmd_limited = gimbal_prev[i] - max_delta
-        else:
-            gimbal_cmd_limited = gimbal_cmd[i]
+        # First-order rate from current position to commanded position
+        rate = (cmd - gimbal_prev[i]) / gimbal_tau
 
-        # Clamp to max angle
-        gimbal_cmd_limited = max(-gimbal_max, min(gimbal_max, gimbal_cmd_limited))
+        # Rate limit the slew rate
+        if rate > gimbal_rate_max:
+            rate = gimbal_rate_max
+        elif rate < -gimbal_rate_max:
+            rate = -gimbal_rate_max
 
-        # First-order lag
-        alpha = dt / (gimbal_tau + dt)
-        gimbal_actual[i] = gimbal_prev[i] + alpha * (gimbal_cmd_limited - gimbal_prev[i])
+        # Integrate rate to get new position, clamp to authority
+        gimbal_actual[i] = gimbal_prev[i] + rate * dt
+        if gimbal_actual[i] > gimbal_max:
+            gimbal_actual[i] = gimbal_max
+        elif gimbal_actual[i] < -gimbal_max:
+            gimbal_actual[i] = -gimbal_max
 
     return gimbal_actual
 

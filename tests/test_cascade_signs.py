@@ -1,336 +1,195 @@
 """
-Static sign/frame tests for CascadeController.
+End-to-end sign and gain tests for CascadeController.
 
-These tests verify the control law signs without running a simulation.
-Run: python -m pytest tests/test_cascade_signs.py -v
+Unlike the previous version, these tests do NOT hand-code the gimbal->torque
+mapping. Every sign check sends the controller's gimbal command through the
+REAL plant (rigid_body_ode) and checks that the resulting angular acceleration
+moves the vehicle the right way.
+
+Conventions (from rigid_body_6dof.py):
+    UEN inertial frame: x Up, y East, z North.  Body x = nose.  q = q_I<-B.
+    Thrust in body: T_B = [T, T*g0, T*g1]  (g0 = gimbal_cmd[0], g1 = gimbal_cmd[1])
+    Engine at r_T = [-l, 0, 0]  ->  M = r_T x T_B = [0, +l*T*g1, -l*T*g0]
+    Positive rotation about +y moves the nose toward -z (North -> South).
+    Positive rotation about +z moves the nose toward +y (East).
+
+Run: uv run pytest tests/test_cascade_signs.py -v
 """
+from pathlib import Path
+
 import numpy as np
-import sys
-sys.path.insert(0, 'src')
 
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, ControlConfig, SimConfig, GuidanceConfig, load_config
+from rlv_gnc.core.config import load_config
 from rlv_gnc.control.cascade import CascadeController, CascadeConfig
-from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
-from rlv_gnc.core.quaternion import (
-    quat_mul, quat_conj, quat_to_dcm, quat_between_vectors, quat_error, quat_log
+from rlv_gnc.guidance.trajectory import Trajectory
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    rigid_body_ode, compute_inertia, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS,
 )
-from rlv_gnc.dynamics.rigid_body_6dof import IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
+
+CONFIG = Path(__file__).resolve().parents[1] / "configs" / "vehicle.yaml"
+MASS = 18000.0          # representative mass during the landing burn [kg]
 
 
-def make_test_configs():
-    """Load configs and create test objects."""
-    import os
-    config_path = os.path.join(os.path.dirname(__file__), "..", "configs", "vehicle.yaml")
-    cfg = load_config(config_path)
-    vehicle = cfg.vehicle
-    env = cfg.environment
-    control_cfg = cfg.control
-    sim_cfg = cfg.sim
-    guidance_cfg = cfg.guidance
-
-    cascade_cfg = CascadeConfig(
-        omega_outer=0.2,
-        zeta_outer=0.8,
-        Kp_gimbal=20.0,
-        Kd_gimbal=5.0,
-        control_rate=control_cfg.control_rate,
-        max_accel_rate=1.0,
-        gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s
+# ----------------------------------------------------------------------------- helpers
+def make_controller(cascade_cfg: CascadeConfig | None = None):
+    """Controller with a hover reference at the origin (upright, T = m*g)."""
+    cfg = load_config(CONFIG)
+    v, env = cfg.vehicle, cfg.environment
+    if cascade_cfg is None:
+        cascade_cfg = CascadeConfig()           # whatever the defaults are = what users get
+    ctrl = CascadeController(cascade_cfg, v, cfg.control, cfg.sim)
+    T_hover = MASS * env.g
+    ref = Trajectory(
+        time=np.array([0.0, 10.0]),
+        position=np.zeros((3, 2)),
+        velocity=np.zeros((3, 2)),
+        quaternion=np.tile([1.0, 0.0, 0.0, 0.0], (2, 1)).T,
+        omega=np.zeros((3, 2)),
+        thrust=np.array([T_hover, T_hover]),
+        gimbal=np.zeros((3, 2)),
+        mass=np.array([MASS, MASS]),
     )
-
-    controller = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
-
-    # Create a dummy reference trajectory (hover at origin)
-    t = np.array([0.0, 1.0])
-    pos = np.array([[0., 0.], [0., 0.], [0., 0.]]).T  # (2, 3) -> need (3, 2)
-    pos = np.array([[0., 0.], [0., 0.], [0., 0.]])    # (3, 2)
-    vel = np.zeros((3, 2))
-    quat = np.tile(np.array([1., 0., 0., 0.]), (2, 1)).T
-    omega = np.zeros((3, 2))
-    thrust = np.array([vehicle.mass_dry * env.g, vehicle.mass_dry * env.g])
-    gimbal = np.zeros((3, 2))
-    mass = np.array([vehicle.mass_dry, vehicle.mass_dry])
-
-    ref_traj = Trajectory(
-        time=t,
-        position=pos,
-        velocity=vel,
-        quaternion=quat,
-        omega=omega,
-        thrust=thrust,
-        gimbal=gimbal,
-        mass=mass
-    )
-
-    controller.set_reference_trajectory(ref_traj)
-
-    return controller, vehicle, env
+    ctrl.set_reference_trajectory(ref)
+    return ctrl, cfg, T_hover
 
 
-def test_position_error_north():
-    """a. Vehicle at the reference except +1 m North (z) -> commanded inertial thrust direction must tilt toward -z."""
-    controller, vehicle, env = make_test_configs()
-
-    # Reference state at t=0
-    ref_point = controller.reference_trajectory.interpolate(0.0)
-
-    # Current state: +1 m in North (z) direction
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I + np.array([0.0, 0.0, 1.0])  # +1 m North
-    nav_state[IDX_VEL] = ref_point.v_I
-    nav_state[IDX_QUAT] = ref_point.q_IB
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
-
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
-
-    # Outer loop: pos_err = [0, 0, 1] -> a_cmd_correction = -K @ [0,0,1,0,0,0]
-    # Since Q_pos > 0, K will have positive entries for position -> a_cmd_correction[2] < 0
-    # So desired thrust acceleration tilts toward -z (South)
-    # Gimbal_y (pitch) should be POSITIVE to pitch nose DOWN (toward -z in FRD)
-    # Wait: in FRD, +z is DOWN. Position error +z means vehicle is DOWNRANGE of target.
-    # To correct, need to thrust UP (toward -z), so pitch nose UP -> negative gimbal_y
-    # Actually let's check the actual sign from the controller
-    print(f"Test a (North pos error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-
-    # Position error +z (downrange) -> need to thrust toward -z (up/back)
-    # In FRD body frame: thrust along +x, to get -z accel need nose UP -> pitch UP -> gimbal_y < 0
-    # (since +gimbal_y -> nose DOWN in FRD per cross product r_T x T_body)
-    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for +z pos error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
-    assert abs(gimbal_cmd[0]) < 1e-6, f"Expected near-zero gimbal_x (yaw) for pure z pos error, got {gimbal_cmd[0]:.6f} rad"
+def state(pos=(0, 0, 0), vel=(0, 0, 0), q=(1, 0, 0, 0), omega=(0, 0, 0)):
+    x = np.zeros(14)
+    x[IDX_POS], x[IDX_VEL], x[IDX_QUAT], x[IDX_OMEGA] = pos, vel, q, omega
+    x[IDX_MASS] = MASS
+    return x
 
 
-def test_position_error_east():
-    """b. Same for +1 m East (y) -> tilt toward -y."""
-    controller, vehicle, env = make_test_configs()
-
-    ref_point = controller.reference_trajectory.interpolate(0.0)
-
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I + np.array([0.0, 1.0, 0.0])  # +1 m East
-    nav_state[IDX_VEL] = ref_point.v_I
-    nav_state[IDX_QUAT] = ref_point.q_IB
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
-
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
-
-    print(f"Test b (East pos error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
-
-    # Position error +y (East) -> need to thrust toward -y (West)
-    # In FRD body frame: thrust along +x, to get -y accel need nose LEFT -> yaw LEFT
-    # +gimbal_x -> +Mz -> yaw RIGHT (per cross product), so need gimbal_x < 0 for yaw LEFT
-    assert gimbal_cmd[0] < 0, f"Expected negative gimbal_x (yaw LEFT) for +y pos error, got {gimbal_cmd[0]:.6f} rad ({np.degrees(gimbal_cmd[0]):.3f} deg)"
-    assert abs(gimbal_cmd[1]) < 1e-6, f"Expected near-zero gimbal_y (pitch) for pure y pos error, got {gimbal_cmd[1]:.6f} rad"
+def plant_omega_dot(x, gimbal_cmd, cfg, T):
+    """Angular acceleration the REAL plant produces for this gimbal (no drag, no lag)."""
+    xdot = rigid_body_ode(x, np.zeros(4), 0.0, cfg.vehicle, cfg.environment,
+                          0.0, np.zeros(3), T, np.asarray(gimbal_cmd, dtype=float))
+    return xdot[IDX_OMEGA]
 
 
-def test_velocity_error_north():
-    """c. +1 m/s velocity error in z -> tilt toward -z."""
-    controller, vehicle, env = make_test_configs()
-
-    ref_point = controller.reference_trajectory.interpolate(0.0)
-
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I
-    nav_state[IDX_VEL] = ref_point.v_I + np.array([0.0, 0.0, 1.0])  # +1 m/s North
-    nav_state[IDX_QUAT] = ref_point.q_IB
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
-
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
-
-    print(f"Test c (North vel error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-
-    # Velocity error +z (downrange) -> need to decelerate, thrust toward -z (up/back)
-    # Same as position error +z: need pitch UP -> gimbal_y < 0
-    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for +z vel error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
-    assert abs(gimbal_cmd[0]) < 1e-6, f"Expected near-zero gimbal_x (yaw) for pure z vel error, got {gimbal_cmd[0]:.6f} rad"
+def rot_y(deg):   # quaternion for a rotation about body/inertial +y
+    a = np.radians(deg) / 2
+    return np.array([np.cos(a), 0.0, np.sin(a), 0.0])
 
 
-def test_attitude_error_pitch():
-    """d. Attitude 2° nose toward +z relative to q_des -> gimbal command must produce torque rotating nose back."""
-    controller, vehicle, env = make_test_configs()
-
-    ref_point = controller.reference_trajectory.interpolate(0.0)
-
-    # q_des is vertical (identity quaternion)
-    # Vehicle nose 2° toward +z (downrange) = pitched DOWN 2°
-    # In FRD: pitched DOWN means rotation about +y (body Y) by -2°
-    # Hamilton quaternion for rotation about +y by -2°: [cos(-1°), 0, sin(-1°), 0] = [0.9998, 0, -0.0175, 0]
-    angle = np.radians(2.0)
-    q_curr = np.array([np.cos(angle/2), 0.0, -np.sin(angle/2), 0.0])  # pitched DOWN (nose toward +z)
-
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I
-    nav_state[IDX_VEL] = ref_point.v_I
-    nav_state[IDX_QUAT] = q_curr
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
-
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
-
-    # q_des = identity (vertical)
-    # q_curr has nose toward +z (pitched DOWN)
-    # Error: q_err = q_curr^-1 * q_des
-    # q_curr^-1 = [cos, 0, +sin, 0] (pitch UP)
-    # q_err = q_curr^-1 * identity = q_curr^-1 -> att_err_body = 2*[0, +sin, 0] = [0, positive, 0]
-    # Positive pitch error means desired is pitched UP relative to current
-    # To pitch UP: need My > 0 -> gimbal_y > 0 (POSITIVE)
-    # BUT wait: cross product says +gimbal_y -> -My (pitch DOWN)
-    # So to get +My (pitch UP), need gimbal_y < 0
-    print(f"Test d (pitch error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-
-    # Per cross product: +gimbal_y -> M_y = -10*T*δy < 0 (pitch DOWN)
-    # To pitch UP (correct nose-down error), need M_y > 0 -> gimbal_y < 0
-    assert gimbal_cmd[1] < 0, f"Expected negative gimbal_y (pitch UP) for nose-down error, got {gimbal_cmd[1]:.6f} rad ({np.degrees(gimbal_cmd[1]):.3f} deg)"
-    assert abs(gimbal_cmd[0]) < 1e-4, f"Expected near-zero gimbal_x for pure pitch error, got {gimbal_cmd[0]:.6f} rad"
+def rot_z(deg):
+    a = np.radians(deg) / 2
+    return np.array([np.cos(a), 0.0, 0.0, np.sin(a)])
 
 
-def test_attitude_error_yaw():
-    """d (cont). Attitude 2° nose toward +y relative to q_des -> gimbal command must produce torque rotating nose back."""
-    controller, vehicle, env = make_test_configs()
+# ----------------------------------------------------------------------------- plant
+def test_plant_torque_mapping():
+    """The plant itself: g1 -> +My, g0 -> -Mz (this is the ground truth for all other tests)."""
+    _, cfg, T = make_controller()
+    x = state()
+    I = compute_inertia(MASS, cfg.vehicle.mass_wet, cfg.vehicle.mass_dry,
+                        np.array(cfg.vehicle.inertia_wet), np.array(cfg.vehicle.inertia_dry))
+    l = -cfg.vehicle.engine_offset[0]
+    wd = plant_omega_dot(x, [0.01, 0.02, 0.0], cfg, T)
+    assert np.isclose(wd[1], +l * T * 0.02 / I[1], rtol=1e-9), f"My mapping wrong: {wd}"
+    assert np.isclose(wd[2], -l * T * 0.01 / I[2], rtol=1e-9), f"Mz mapping wrong: {wd}"
+    assert abs(wd[0]) < 1e-12, f"gimbal must not create roll: {wd}"
 
-    ref_point = controller.reference_trajectory.interpolate(0.0)
 
-    # Vehicle nose 2° toward +y (East) = yawed RIGHT 2°
-    # In FRD: yawed RIGHT means rotation about +z (body Z) by +2°
-    angle = np.radians(2.0)
-    q_curr = np.array([np.cos(angle/2), 0.0, 0.0, np.sin(angle/2)])  # yawed RIGHT
+# ----------------------------------------------------------------------------- inner loop, end to end
+def test_pitch_error_restores():
+    """Nose 2 deg toward +z (rotation -2 deg about y) -> plant must accelerate about +y."""
+    ctrl, cfg, T = make_controller()
+    x = state(q=rot_y(-2.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[1] > 0, f"pitch error not corrected: gimbal={np.degrees(g)} deg, omega_dot={wd}"
+    assert abs(wd[2]) < 1e-3 * abs(wd[1]), f"pitch error leaked into yaw: {wd}"
 
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I
-    nav_state[IDX_VEL] = ref_point.v_I
-    nav_state[IDX_QUAT] = q_curr
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
 
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
+def test_yaw_error_restores():
+    """Nose 2 deg toward +y (rotation +2 deg about z) -> plant must accelerate about -z."""
+    ctrl, cfg, T = make_controller()
+    x = state(q=rot_z(+2.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[2] < 0, f"yaw error not corrected: gimbal={np.degrees(g)} deg, omega_dot={wd}"
+    assert abs(wd[1]) < 1e-3 * abs(wd[2]), f"yaw error leaked into pitch: {wd}"
 
-    # q_des = identity
-    # q_curr yawed RIGHT (+z rotation)
-    # q_err = q_curr^-1 * identity -> att_err_body = [0, 0, -2*sin] = [0, 0, negative]
-    # Negative yaw error means desired is yawed LEFT relative to current
-    # To yaw LEFT: need Mz < 0
-    # Cross product: Mz = +10*T*δx -> to get Mz < 0, need δx < 0 (gimbal_x < 0)
-    print(f"Test d (yaw error): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
 
-    # Per cross product: +gimbal_x -> M_z = +10*T*δx > 0 (yaw RIGHT)
-    # To yaw LEFT (correct nose-right error), need M_z < 0 -> gimbal_x < 0
-    assert gimbal_cmd[0] < 0, f"Expected negative gimbal_x (yaw LEFT) for nose-right error, got {gimbal_cmd[0]:.6f} rad ({np.degrees(gimbal_cmd[0]):.3f} deg)"
-    assert abs(gimbal_cmd[1]) < 1e-4, f"Expected near-zero gimbal_y for pure yaw error, got {gimbal_cmd[1]:.6f} rad"
+def test_pitch_rate_is_damped():
+    """Upright, pitching at +0.05 rad/s -> plant must decelerate it (omega_dot_y < 0)."""
+    ctrl, cfg, T = make_controller()
+    x = state(omega=(0.0, 0.05, 0.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[1] < 0, f"NEGATIVE DAMPING in pitch: gimbal={np.degrees(g)} deg, omega_dot={wd}"
+
+
+def test_yaw_rate_is_damped():
+    ctrl, cfg, T = make_controller()
+    x = state(omega=(0.0, 0.0, 0.05))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[2] < 0, f"NEGATIVE DAMPING in yaw: gimbal={np.degrees(g)} deg, omega_dot={wd}"
 
 
 def test_quat_sign_flip():
-    """e. delta_q with q0 < 0 -> controller uses the short rotation (flip sign)."""
-    controller, vehicle, env = make_test_configs()
-
-    ref_point = controller.reference_trajectory.interpolate(0.0)
-
-    # Create q_curr that gives q_err with q0 < 0
-    # q_err = q_curr^-1 * q_des
-    # If q_curr = -q_des (180° rotation), q_err = -identity -> q0 = -1
-    # Let's use q_curr = -identity (which is 180° about any axis, quaternion double cover)
-    q_curr = np.array([-1.0, 0.0, 0.0, 0.0])  # q0 < 0
-
-    nav_state = np.zeros(13)
-    nav_state[IDX_POS] = ref_point.r_I
-    nav_state[IDX_VEL] = ref_point.v_I
-    nav_state[IDX_QUAT] = q_curr
-    nav_state[IDX_OMEGA] = np.array([0.0, 0.0, 0.0])
-
-    thrust_cmd, gimbal_cmd = controller.compute_control(nav_state, 0.0, nav_state)
-
-    # With q0 < 0, the controller should flip: att_err_body = -2*q_err_vec
-    # q_err = q_curr^-1 * q_des = (-identity)^-1 * identity = -identity
-    # q_err = [-1, 0, 0, 0] -> q0 = -1 < 0
-    # att_err_body = -2*[0,0,0] = [0,0,0]
-    # Error should be zero (or small) because -q and q represent same attitude
-    # Gimbal command should be near zero
-
-    print(f"Test e (q0<0): thrust_cmd={thrust_cmd:.3f}, gimbal_cmd={np.degrees(gimbal_cmd)}")
-    print(f"  gimbal_x (yaw)   = {np.degrees(gimbal_cmd[0]):.6f} deg")
-    print(f"  gimbal_y (pitch) = {np.degrees(gimbal_cmd[1]):.6f} deg")
-
-    # Quaternion sign flip should result in near-zero attitude error
-    assert abs(gimbal_cmd[0]) < 1e-4, f"Expected near-zero gimbal_x after q0<0 flip, got {gimbal_cmd[0]:.6f} rad"
-    assert abs(gimbal_cmd[1]) < 1e-4, f"Expected near-zero gimbal_y after q0<0 flip, got {gimbal_cmd[1]:.6f} rad"
+    """q and -q are the same attitude -> no correction."""
+    ctrl, cfg, T = make_controller()
+    x = state(q=(-1.0, 0.0, 0.0, 0.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    assert np.all(np.abs(g[:2]) < 1e-6), f"double-cover not handled: gimbal={np.degrees(g)} deg"
 
 
-def test_gimbal_torque_mapping():
-    """Verify gimbal-to-torque mapping: r_T × T."""
-    # Engine at r_T = [-10, 0, 0] in body frame (FRD)
-    # Thrust vector T_body = [T, T*δx, T*δy] for small angles
-    # Moment M = r_T × T_body
-    # r_T = [-10, 0, 0]
-    # T_body = [T, T*δx, T*δy]
-    # M = [0, -10*T*δy, 10*T*δx]  (cross product)
-    # My = -10*T*δy -> +δy produces NEGATIVE My (pitch DOWN)
-    # Mz = +10*T*δx -> +δx produces POSITIVE Mz (yaw RIGHT)
-    #
-    # BUT in our code comments we say:
-    #   δy -> My = +10*T*δy (pitch UP)
-    #   δx -> Mz = -10*T*δx (yaw LEFT)
-    #
-    # Let's verify with actual cross product:
-    r_T = np.array([-10.0, 0.0, 0.0])
-    T = 200000.0
-    delta_x = 0.01  # 1 degree
-    delta_y = 0.01
-    T_body = np.array([T, T*delta_x, T*delta_y])
-    M = np.cross(r_T, T_body)
-    print(f"Gimbal torque mapping verification:")
-    print(f"  r_T = {r_T}")
-    print(f"  T_body = {T_body}")
-    print(f"  M = r_T × T_body = {M}")
-    print(f"  My = {M[1]:.0f} (expected -10*T*δy = {-10*T*delta_y:.0f})")
-    print(f"  Mz = {M[2]:.0f} (expected +10*T*δx = {10*T*delta_x:.0f})")
-
-    # So the code comments are WRONG!
-    # Correct mapping:
-    #   gimbal_x (δx) -> Mz = +10*T*δx (yaw RIGHT)
-    #   gimbal_y (δy) -> My = -10*T*δy (pitch DOWN)
-
-    # Assert the cross product matches expected physics
-    expected_My = -10.0 * T * delta_y
-    expected_Mz = 10.0 * T * delta_x
-    assert abs(M[1] - expected_My) < 1.0, f"My mismatch: got {M[1]:.0f}, expected {expected_My:.0f}"
-    assert abs(M[2] - expected_Mz) < 1.0, f"Mz mismatch: got {M[2]:.0f}, expected {expected_Mz:.0f}"
-    assert abs(M[0]) < 1.0, f"Mx should be zero, got {M[0]:.0f}"
-
-    print("  -> Cross product verification PASSED")
+# ----------------------------------------------------------------------------- outer loop, end to end
+def test_north_position_error_turns_nose_south():
+    """+1 m North of the reference -> must start rotating nose toward -z (omega_dot_y > 0)."""
+    ctrl, cfg, T = make_controller()
+    x = state(pos=(0.0, 0.0, 1.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[1] > 0, f"wrong direction for +z position error: gimbal={np.degrees(g)} deg, omega_dot={wd}"
 
 
-if __name__ == "__main__":
-    print("=" * 60)
-    print("Running CascadeController Sign/Frame Tests")
-    print("=" * 60)
+def test_north_velocity_error_turns_nose_south():
+    ctrl, cfg, T = make_controller()
+    x = state(vel=(0.0, 0.0, 1.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[1] > 0, f"wrong direction for +z velocity error: gimbal={np.degrees(g)} deg, omega_dot={wd}"
 
-    test_gimbal_torque_mapping()
-    print()
 
-    test_position_error_north()
-    print()
+def test_east_position_error_turns_nose_west():
+    """+1 m East -> nose toward -y (omega_dot_z < 0). FAILS while cascade.py zeroes the crossrange correction."""
+    ctrl, cfg, T = make_controller()
+    x = state(pos=(0.0, 1.0, 0.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    wd = plant_omega_dot(x, g, cfg, T)
+    assert wd[2] < 0, f"no/wrong crossrange correction: gimbal={np.degrees(g)} deg, omega_dot={wd}"
 
-    test_position_error_east()
-    print()
 
-    test_velocity_error_north()
-    print()
+# ----------------------------------------------------------------------------- gain sanity
+def test_inner_loop_gains_are_physically_sane():
+    """
+    Effective inner-loop natural frequency must fit the actuator.
+    For a 1 deg pitch error at rest, gimbal = Kp_eff * 1 deg, and
+        omega_n = sqrt(l*T/J * Kp_eff).
+    Design target ~0.7 rad/s. Above ~1.2 rad/s the 15 deg / 20 deg/s gimbal saturates
+    and the loop tumbles (planar sim: Kp=20, Kd=5 -> tilt > 300 deg).
+    """
+    ctrl, cfg, T = make_controller()
+    x = state(q=rot_y(-1.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    Kp_eff = abs(g[1]) / np.radians(1.0)
+    I = compute_inertia(MASS, cfg.vehicle.mass_wet, cfg.vehicle.mass_dry,
+                        np.array(cfg.vehicle.inertia_wet), np.array(cfg.vehicle.inertia_dry))
+    l = -cfg.vehicle.engine_offset[0]
+    wn = np.sqrt(l * T / I[1] * Kp_eff)
+    assert 0.4 <= wn <= 1.2, (f"inner loop omega_n = {wn:.2f} rad/s (Kp_eff = {Kp_eff:.2f}); "
+                              f"must be 0.4-1.2 rad/s. Compute Kp = wn^2*J/(l*T), Kd = 2*zeta*wn*J/(l*T).")
 
-    test_attitude_error_pitch()
-    print()
 
-    test_attitude_error_yaw()
-    print()
-
-    test_quat_sign_flip()
-    print()
-
-    print("=" * 60)
-    print("All tests completed!")
-    print("=" * 60)
+def test_small_error_does_not_saturate_gimbal():
+    """A 5 deg attitude error must need well under the 15 deg gimbal limit."""
+    ctrl, cfg, T = make_controller()
+    x = state(q=rot_y(-5.0))
+    _, g = ctrl.compute_control(x, 0.0, x)
+    g_max = np.radians(cfg.vehicle.gimbal_max_deg)
+    assert abs(g[1]) < 0.6 * g_max, (f"5 deg error already needs {np.degrees(abs(g[1])):.1f} deg of gimbal "
+                                     f"(limit {cfg.vehicle.gimbal_max_deg} deg): inner-loop gain too high")
