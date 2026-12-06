@@ -27,8 +27,11 @@ def main() -> int:
     # Load config
     import os
     cfg = load_config(os.path.join(os.path.dirname(__file__), "..", "configs", "vehicle.yaml"))
-    vehicle, env, control_cfg, sim_cfg, guidance_cfg = (cfg.vehicle, cfg.environment,
-        cfg.control, cfg.sim, cfg.guidance)
+    vehicle = cfg.vehicle
+    env = cfg.environment
+    control_cfg = cfg.control
+    sim_cfg = cfg.sim
+    guidance_cfg = cfg.guidance
 
     # --- 1. LCvX 3-DOF trajectory ---
     print("\n1. Generating LCvX 3-DOF reference trajectory...")
@@ -70,7 +73,8 @@ def main() -> int:
         omega_outer=0.2, zeta_outer=0.8,
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=control_cfg.control_rate,
-        max_accel_rate=1.0, gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s,
+        gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s,
+        max_tilt_deg=guidance_cfg.max_tilt_deg,
         terminal_altitude=5.0, v_td=-0.75, k_v=1.0
     )
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)

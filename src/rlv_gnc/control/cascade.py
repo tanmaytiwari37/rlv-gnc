@@ -18,6 +18,7 @@ Frames:
 - Quaternion q_I←B (scalar-first): rotates body frame to inertial frame
 """
 
+import logging
 import numpy as np
 from dataclasses import dataclass
 from typing import Optional, List
@@ -44,6 +45,9 @@ from ..dynamics.rigid_body_6dof import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 @dataclass
 class CascadeConfig:
     """Configuration for Cascaded PD controller."""
@@ -61,11 +65,11 @@ class CascadeConfig:
     # Finite difference step for linearization
     fd_eps: float = 1e-6
 
-    # Outer loop acceleration rate limit (m/s^3)
-    max_accel_rate: float = 1.0
-
     # Gimbal rate limit (rad/s) - matches actuator
     gimbal_rate_max_deg_s: float = 20.0
+
+    # Max tilt angle from guidance (deg) - clamp q_des to this
+    max_tilt_deg: float = 30.0
 
     # Terminal descent configuration
     terminal_altitude: float = 5.0   # m: switch to terminal mode below this altitude
@@ -133,11 +137,11 @@ class CascadeController:
         print(f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, zeta_inner={self.zeta_inner:.3f}")
         print(f"  Separation ratio: {self.omega_inner / self.omega_outer:.1f}x (need >= 3)")
 
-        # Outer loop acceleration rate limit (m/s^3)
-        self.max_accel_rate = config.max_accel_rate
-
         # Gimbal rate limit (rad/s) - matches actuator
         self.gimbal_rate_max = np.radians(config.gimbal_rate_max_deg_s)
+
+        # Max tilt angle from guidance (rad)
+        self.max_tilt_rad = np.radians(config.max_tilt_deg)
 
         # Terminal descent configuration
         self.terminal_altitude = config.terminal_altitude
@@ -146,9 +150,6 @@ class CascadeController:
 
         # Reference trajectory
         self.reference_trajectory: Optional[Trajectory] = None
-
-        # Previous outer loop correction for rate limiting
-        self.a_cmd_correction_prev: Optional[np.ndarray] = None
 
         # Previous gimbal command for rate limiting
         self.gimbal_cmd_prev: Optional[np.ndarray] = None
@@ -304,53 +305,14 @@ class CascadeController:
             elif accel_mag > max_accel:
                 thrust_accel_des_B = thrust_accel_des_B * (max_accel / accel_mag)
 
-            # Clip lateral components to gimbal authority
-            # max lateral accel = thrust_accel_mag * gimbal_max_rad
-            thrust_accel_mag = np.linalg.norm(thrust_accel_des_B)
-            max_lat_accel = thrust_accel_mag * gimbal_max_rad
-            lat_accel_mag = np.sqrt(thrust_accel_des_B[1]**2 + thrust_accel_des_B[2]**2)
-            if lat_accel_mag > max_lat_accel:
-                scale = max_lat_accel / lat_accel_mag
-                thrust_accel_des_B[1] *= scale
-                thrust_accel_des_B[2] *= scale
-
             # Convert back to thrust acceleration in inertial frame
             thrust_accel_des_I = C_IB_ref @ thrust_accel_des_B
 
             # Compute outer loop correction (desired - reference)
             a_cmd_correction = thrust_accel_des_I - thrust_accel_ref_I
 
-            # Rate limit the CORRECTION change to match inner loop bandwidth
-            if self.a_cmd_correction_prev is not None:
-                da_corr = a_cmd_correction - self.a_cmd_correction_prev
-                da_max = self.max_accel_rate * self.dt
-                da_norm = np.linalg.norm(da_corr[1:3])  # Lateral components only
-                if da_norm > da_max:
-                    scale = da_max / da_norm
-                    a_cmd_correction[1:3] = self.a_cmd_correction_prev[1:3] + scale * da_corr[1:3]
-                da_vert = abs(a_cmd_correction[0] - self.a_cmd_correction_prev[0])
-                if da_vert > da_max:
-                    a_cmd_correction[0] = self.a_cmd_correction_prev[0] + np.sign(a_cmd_correction[0] - self.a_cmd_correction_prev[0]) * da_max
-            self.a_cmd_correction_prev = a_cmd_correction.copy()
-
-            # Apply rate-limited correction to get desired thrust acceleration
+            # Apply correction to get desired thrust acceleration (no rate limiting)
             thrust_accel_des_I = thrust_accel_ref_I + a_cmd_correction
-
-            # HARD CONSTRAINT: Limit thrust direction deviation from reference to gimbal authority
-            thrust_dir_des_I = thrust_accel_des_I / (np.linalg.norm(thrust_accel_des_I) + 1e-12)
-            thrust_dir_ref_I = thrust_accel_ref_I / (np.linalg.norm(thrust_accel_ref_I) + 1e-12)
-            cos_angle = np.clip(np.dot(thrust_dir_des_I, thrust_dir_ref_I), -1.0, 1.0)
-            angle = np.arccos(cos_angle)
-            max_angle = gimbal_max_rad * 0.8  # 80% of gimbal authority for margin
-            if angle > max_angle:
-                ortho = thrust_dir_des_I - cos_angle * thrust_dir_ref_I
-                ortho_norm = np.linalg.norm(ortho)
-                if ortho_norm > 1e-12:
-                    thrust_dir_des_I = np.cos(max_angle) * thrust_dir_ref_I + np.sin(max_angle) * ortho / ortho_norm
-                else:
-                    thrust_dir_des_I = thrust_dir_ref_I
-                thrust_accel_des_I = thrust_dir_des_I * np.linalg.norm(thrust_accel_des_I)
-                a_cmd_correction = thrust_accel_des_I - thrust_accel_ref_I
 
             # Desired NET acceleration (for reference)
             a_des_I = thrust_accel_des_I + g_vec
@@ -365,6 +327,20 @@ class CascadeController:
 
             # Desired attitude: body x-axis aligns with desired thrust direction
             q_des = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I)
+
+            # Clamp q_des tilt to guidance max_tilt_deg
+            C_des = quat_to_dcm(q_des)
+            x_body_I = C_des[:, 0]  # Body x-axis in inertial frame
+            cos_tilt = np.clip(x_body_I[0], -1.0, 1.0)  # cos(tilt) = body-x dot up
+            tilt = np.arccos(cos_tilt)
+            if tilt > self.max_tilt_rad:
+                # Scale down the lateral components of thrust direction
+                scale = np.sin(self.max_tilt_rad) / np.sin(tilt)
+                thrust_dir_des_I[1:] *= scale
+                thrust_dir_des_I[0] = np.cos(self.max_tilt_rad)
+                thrust_dir_des_I = thrust_dir_des_I / np.linalg.norm(thrust_dir_des_I)
+                q_des = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I)
+
             self.last_q_des = q_des.copy()
 
             # Desired angular rate: ZERO (pure rate damping)
@@ -504,7 +480,16 @@ class CascadeController:
             C_IB_curr = quat_to_dcm(q_curr)
             x_body_I = C_IB_curr[:, 0]
             tilt = np.degrees(np.arccos(np.clip(x_body_I[0], -1, 1)))
-            print(f"  [CASCADE] t={current_time:.1f}: q_des={q_des}, q_curr={q_curr}, att_err_body={np.degrees(att_err_body)}, omega_err_body={np.degrees(omega_err_body)}, gimbal_fb=[{np.degrees(gimbal_fb_x):.1f},{np.degrees(gimbal_fb_y):.1f}]deg, gimbal_ff=[{np.degrees(gimbal_ff_x):.1f},{np.degrees(gimbal_ff_y):.1f}]deg, gimbal_ref=[{np.degrees(gimbal_ref_x):.1f},{np.degrees(gimbal_ref_y):.1f}]deg, tilt={tilt:.1f}deg, thrust={thrust_mag_des:.0f}")
+            logger.debug(
+                "t=%.1f: q_des=%s, q_curr=%s, att_err_body=%.2f, omega_err_body=%.2f, "
+                "gimbal_fb=[%.1f,%.1f]deg, gimbal_ff=[%.1f,%.1f]deg, "
+                "gimbal_ref=[%.1f,%.1f]deg, tilt=%.1fdeg, thrust=%.0f",
+                current_time, q_des, q_curr, np.degrees(att_err_body), np.degrees(omega_err_body),
+                np.degrees(gimbal_fb_x), np.degrees(gimbal_fb_y),
+                np.degrees(gimbal_ff_x), np.degrees(gimbal_ff_y),
+                np.degrees(gimbal_ref_x), np.degrees(gimbal_ref_y),
+                tilt, thrust_mag_des
+            )
 
         return thrust_cmd, gimbal_cmd
 
