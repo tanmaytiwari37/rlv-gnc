@@ -8,312 +8,37 @@ No filters, no reference governor.
 """
 from __future__ import annotations
 import sys
-import numpy as np
+import os
 
 from rlv_gnc.core.config import load_config
-from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
-from rlv_gnc.control.cascade import CascadeController, CascadeConfig
-from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
-from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
-)
-from rlv_gnc.core.integrator import rk4_step_6dof
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
-from rlv_gnc.dynamics.actuators import create_actuators
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_between_vectors, quat_error, quat_log, quat_mul, quat_conj
+from rlv_gnc.simulation import simulate_landing, print_1hz_table, print_detailed_log
 
 
 def main() -> int:
     # Load config
-    import os
     cfg = load_config(os.path.join(os.path.dirname(__file__), "..", "configs", "vehicle.yaml"))
-    vehicle = cfg.vehicle
-    env = cfg.environment
-    control_cfg = cfg.control
-    sim_cfg = cfg.sim
-    guidance_cfg = cfg.guidance
 
-    # --- 1. LCvX 3-DOF trajectory ---
-    print("\n1. Generating LCvX 3-DOF reference trajectory...")
-    lcvx_cfg = LCvX3DOFConfig(
-        N_nodes=100, max_iters=guidance_cfg.max_iters_cold,
-        trust_region_initial=guidance_cfg.trust_region_initial,
-        trust_region_min=guidance_cfg.trust_region_min,
-        virtual_control_weight=guidance_cfg.virtual_control_weight,
-        glide_slope_angle_deg=guidance_cfg.glide_slope_angle_deg,
-        max_tilt_deg=guidance_cfg.max_tilt_deg,
-        max_omega_deg_s=guidance_cfg.max_omega_deg_s,
-        solver="CLARABEL", verbose=False
-    )
+    # Run simulation using the unified function
+    print("\nRunning closed-loop simulation via simulate_landing()...")
+    result = simulate_landing(cfg, seed=None, log_detail=True)
 
-    r0 = np.array([sim_cfg.init_altitude, 0.0, sim_cfg.init_downrange])
-    v0 = np.array(sim_cfg.init_velocity)
-    m0 = vehicle.mass_wet
-    r_tgt = np.zeros(3); v_tgt = np.zeros(3)
-    t_go = 42.0  # from prior runs; no final-time search yet in lcvx_3dof.py
-
-    lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
-    lcvx_res = lcvx.solve(r0, v0, m0, r_tgt, v_tgt, t_go)
-    if not lcvx_res.get("success", False):
-        print("LCvX failed!"); return 1
-
-    tn, pos, vel, mass = lcvx_res['time_nodes'], lcvx_res['position'], lcvx_res['velocity'], lcvx_res['mass']
-    N = len(tn)
-    print(f"   LCvX success: tf={tn[-1]:.1f}s, fuel={lcvx_res['fuel_used']:.1f}kg")
-
-    # --- 2. Build 6-DOF reference using Trajectory.from_lcvx_solution() ---
-    # This uses FOH interpolation of thrust acceleration from LCvX nodes
-    # and sets omega_des = 0 for pure rate damping in controller.
-    ref = Trajectory.from_lcvx_solution(lcvx_res)
-
-    # --- 3. CascadeController with derived gains ---
-    print(f"\n2. CascadeController: omega_inner=0.7, zeta_inner=0.8")
-
-    cascade_cfg = CascadeConfig(
-        omega_outer=0.2, zeta_outer=0.8,
-        omega_inner=0.7, zeta_inner=0.8,
-        control_rate=control_cfg.control_rate,
-        gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s,
-        max_tilt_deg=guidance_cfg.max_tilt_deg,
-        terminal_altitude=5.0, v_td=-0.75, k_v=1.0
-    )
-    ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
-    ctrl.set_reference_trajectory(ref)
-
-    # --- 4. Closed-loop simulation ---
-    print("\n3. Closed-loop simulation (500 Hz plant, 50 Hz control)...")
-    # Initial attitude from reference trajectory at t=0
-    rp0 = ref.interpolate(0.0)
-    init_q = rp0.q_IB
-    init_pitch = np.degrees(2.0 * init_q[2]); init_yaw = np.degrees(2.0 * init_q[1])
-
-    x = make_initial_state(sim_cfg.init_altitude, sim_cfg.init_downrange,
-        np.array(sim_cfg.init_velocity), (0., init_pitch, init_yaw), (0.,0.,0.), vehicle.mass_wet)
-
-    dt_p = sim_cfg.dt_plant; dt_c = sim_cfg.dt_control
-    atm = create_atmosphere(env)
-    act = create_actuators(vehicle)
-    # Initial thrust from reference trajectory at t=0
-    th_mag_0 = ref.thrust[0]
-    act.reset(thrust_init=th_mag_0, gimbal_init=np.zeros(3))
-
-    # Logging at 1 Hz
-    log_t = []; log_perr = []; log_verr = []; log_tilt_ref = []; log_tilt_cmd = []; log_tilt_act = []
-    log_gimbal = []; log_thrust = []; log_Knorm = []; log_dq0_sign = []; log_sat = []
-
-    # Detailed logging at every control step for t in [8.5, 10.5]
-    detailed_log = []
-    t = 0.0; t_cmd = dt_c; t_log = 0.0
-    # Proper normalized thrust command
-    th_cmd = (th_mag_0 - vehicle.thrust_min) / (vehicle.thrust_max - vehicle.thrust_min)
-    gim_cmd = np.zeros(3)
-
-    # Track previous omega for omega_dot_meas
-    omega_prev = x[IDX_OMEGA].copy()
-
-    while t < 90.0 and x[IDX_POS][0] > 0.0:
-        # Plant
-        th_act, gim_act = act.step(th_cmd, gim_cmd, dt_p)
-        alt = max(x[IDX_POS][0], 0.0)
-        rho = atm.get_density(alt)
-        u = np.array([th_cmd, gim_cmd[0], gim_cmd[1], gim_cmd[2]])
-        x = rk4_step_6dof(rigid_body_ode, x, u, dt_p, t=t,
-                          vehicle=vehicle, env=env, atmosphere_rho=rho,
-                          wind_vel=atm.get_wind(alt), thrust_actual=th_act, gimbal_actual=gim_act)
-        t += dt_p
-
-        # Control
-        if t >= t_cmd - dt_p/2:
-            rp = ref.interpolate(t)
-            th_cmd, gim_cmd = ctrl.compute_control(x, t, x)
-            th_cmd = np.clip(th_cmd, 0.0, 1.0)
-            t_cmd += dt_c
-
-            # Detailed logging at control rate for diagnostic window
-            if 8.5 <= t <= 10.5:
-                q_curr = x[IDX_QUAT]
-                omega_curr = x[IDX_OMEGA]
-                q_ref_now = rp.q_IB
-                omega_des = rp.omega_B
-
-                C_ref = quat_to_dcm(q_ref_now)
-                d_ref = C_ref[:, 0]
-                tilt_ref = np.degrees(np.arccos(np.clip(d_ref[0], -1, 1)))
-
-                if ctrl.last_q_des is not None:
-                    C_cmd = quat_to_dcm(ctrl.last_q_des)
-                    d_cmd = C_cmd[:, 0]
-                    tilt_cmd = np.degrees(np.arccos(np.clip(d_cmd[0], -1, 1)))
-                else:
-                    tilt_cmd = tilt_ref
-
-                C_act = quat_to_dcm(q_curr)
-                d_act = C_act[:, 0]
-                tilt_act = np.degrees(np.arccos(np.clip(d_act[0], -1, 1)))
-
-                # Attitude error body
-                q_curr_conj = np.array([q_curr[0], -q_curr[1], -q_curr[2], -q_curr[3]])
-                q_des = ctrl.last_q_des
-                if q_des is not None:
-                    w1, x1, y1, z1 = q_curr_conj
-                    w2, x2, y2, z2 = q_des
-                    q_err = np.array([
-                        w1*w2 - x1*x2 - y1*y2 - z1*z2,
-                        w1*x2 + x1*w2 + y1*z2 - z1*y2,
-                        w1*y2 - x1*z2 + y1*w2 + z1*x2,
-                        w1*z2 + x1*y2 - y1*x2 + z1*w2
-                    ])
-                    if q_err[0] >= 0:
-                        att_err_body = 2.0 * q_err[1:]
-                    else:
-                        att_err_body = -2.0 * q_err[1:]
-                else:
-                    att_err_body = np.zeros(3)
-
-                omega_err_body = omega_des - omega_curr
-
-                # Gimbal terms (effective gains computed per-call in controller)
-                # Get effective Kp, Kd from current mass/inertia
-                from rlv_gnc.dynamics.rigid_body_6dof import compute_inertia, IDX_MASS
-                mass_curr = x[IDX_MASS]
-                I = compute_inertia(mass_curr, vehicle.mass_wet, vehicle.mass_dry,
-                                    np.array(vehicle.inertia_wet), np.array(vehicle.inertia_dry))
-                l = -vehicle.engine_offset[0]
-                # Approximate thrust from reference trajectory
-                thrust_mag_des = rp.thrust
-                thrust_mag_des = np.clip(thrust_mag_des, vehicle.thrust_min, vehicle.thrust_max)
-                T_cmd = thrust_mag_des
-                a_eff_pitch = l * T_cmd / I[1]
-                Kp_eff = 0.7**2 / a_eff_pitch
-                Kd_eff = 2.0 * 0.8 * 0.7 / a_eff_pitch
-
-                pitch_err_deg = np.degrees(att_err_body[1])
-                yaw_err_deg = np.degrees(att_err_body[2])
-                Kp_term = Kp_eff * pitch_err_deg  # deg
-                Kd_term = -Kd_eff * omega_curr[1] * (180/np.pi)  # deg (blend=0)
-
-                # New columns for detailed log
-                gim_act_y_deg = np.degrees(gim_act[1])
-                th_act_kN = th_act / 1000.0
-                omega_dot_meas = (omega_curr[1] - omega_prev[1]) / dt_c * (180/np.pi)  # deg/s^2
-                omega_dot_pred = l * th_act * gim_act[1] / I[1] * (180/np.pi)  # deg/s^2
-
-                detailed_log.append({
-                    't': t,
-                    'tilt_ref': tilt_ref,
-                    'tilt_cmd': tilt_cmd,
-                    'tilt_act': tilt_act,
-                    'omega_des_y': np.degrees(omega_des[1]),
-                    'omega_curr_y': np.degrees(omega_curr[1]),
-                    'pitch_err_deg': pitch_err_deg,
-                    'Kp_term': Kp_term,
-                    'Kd_term': Kd_term,
-                    'gimbal_y_deg': np.degrees(gim_cmd[1]),
-                    'gim_act_y_deg': gim_act_y_deg,
-                    'th_act_kN': th_act_kN,
-                    'omega_dot_meas': omega_dot_meas,
-                    'omega_dot_pred': omega_dot_pred,
-                })
-
-                # Update previous omega for next control step
-                omega_prev = omega_curr.copy()
-
-        # Log at 1 Hz
-        if t >= t_log - dt_p/2:
-            rp = ref.interpolate(t)
-            r_err = np.linalg.norm(x[IDX_POS] - rp.r_I)
-            v_err = np.linalg.norm(x[IDX_VEL] - rp.v_I)
-            q_curr = x[IDX_QUAT]
-            q_ref_now = rp.q_IB
-
-            # tilt_ref = tilt of reference trajectory q_ref
-            C_ref = quat_to_dcm(q_ref_now)
-            d_ref = C_ref[:, 0]
-            tilt_ref = np.degrees(np.arccos(np.clip(d_ref[0], -1, 1)))
-
-            # tilt_cmd = tilt of controller's q_des (with outer loop corrections)
-            if ctrl.last_q_des is not None:
-                C_cmd = quat_to_dcm(ctrl.last_q_des)
-                d_cmd = C_cmd[:, 0]
-                tilt_cmd = np.degrees(np.arccos(np.clip(d_cmd[0], -1, 1)))
-            else:
-                tilt_cmd = tilt_ref
-
-            # tilt_act = actual vehicle tilt
-            C_act = quat_to_dcm(q_curr)
-            d_act = C_act[:, 0]
-            tilt_act = np.degrees(np.arccos(np.clip(d_act[0], -1, 1)))
-
-            gim_deg = np.degrees(gim_cmd)
-            th_kN = th_act / 1000.0  # actual actuator thrust
-            Knorm = 0.0  # no gain schedule for PD outer loop
-
-            # q_err sign (vs q_ref)
-            q_err = quat_error(q_curr, q_ref_now)
-            dq0_sign = "+" if q_err[0] >= 0 else "-"
-
-            # Saturation
-            gmax_deg = vehicle.gimbal_max_deg
-            sat = "Y" if (abs(gim_deg[0]) >= gmax_deg - 0.5 or abs(gim_deg[1]) >= gmax_deg - 0.5) else "N"
-
-            log_t.append(t); log_perr.append(r_err); log_verr.append(v_err)
-            log_tilt_ref.append(tilt_ref); log_tilt_cmd.append(tilt_cmd); log_tilt_act.append(tilt_act)
-            log_gimbal.append(gim_deg.copy()); log_thrust.append(th_kN)
-            log_Knorm.append(Knorm); log_dq0_sign.append(dq0_sign); log_sat.append(sat)
-
-            t_log += 1.0
-
-    # Final log
-    rp = ref.interpolate(t)
-    r_err = np.linalg.norm(x[IDX_POS] - rp.r_I)
-    v_err = np.linalg.norm(x[IDX_VEL] - rp.v_I)
-    q_curr = x[IDX_QUAT]; q_ref_now = rp.q_IB
-    C_ref = quat_to_dcm(q_ref_now); tilt_ref = np.degrees(np.arccos(np.clip(C_ref[:,0][0], -1, 1)))
-    if ctrl.last_q_des is not None:
-        C_cmd = quat_to_dcm(ctrl.last_q_des); tilt_cmd = np.degrees(np.arccos(np.clip(C_cmd[:,0][0], -1, 1)))
-    else:
-        tilt_cmd = tilt_ref
-    C_act = quat_to_dcm(q_curr); tilt_act = np.degrees(np.arccos(np.clip(C_act[:,0][0], -1, 1)))
-    gim_deg = np.degrees(gim_cmd); th_kN = th_act / 1000.0  # actual actuator thrust
-    Knorm = 0.0
-    q_err = quat_error(q_curr, q_ref_now); dq0_sign = "+" if q_err[0] >= 0 else "-"
-    gmax_deg = vehicle.gimbal_max_deg
-    sat = "Y" if (abs(gim_deg[0]) >= gmax_deg - 0.5 or abs(gim_deg[1]) >= gmax_deg - 0.5) else "N"
-    log_t.append(t); log_perr.append(r_err); log_verr.append(v_err)
-    log_tilt_ref.append(tilt_ref); log_tilt_cmd.append(tilt_cmd); log_tilt_act.append(tilt_act)
-    log_gimbal.append(gim_deg.copy()); log_thrust.append(th_kN)
-    log_Knorm.append(Knorm); log_dq0_sign.append(dq0_sign); log_sat.append(sat)
+    # Print LCvX info
+    print(f"LCvX status: {result.lcvx_status}, tf={result.lcvx_tf:.1f}s, fuel={result.lcvx_fuel:.1f}kg")
 
     # Print detailed control-step log for diagnostic window
-    if detailed_log:
-        print("\n" + "="*200)
-        print("DETAILED CONTROL-STEP LOG (t=8.5 to 10.5 s, every 0.02 s):")
-        print(f"{'t':>5}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'omega_des':>9}  {'omega_curr':>10}  {'pitch_err':>9}  {'Kp*err':>8}  {'Kd*omega':>9}  {'gimbal_y':>8}  {'gim_act_y':>9}  {'th_act':>7}  {'omega_d_meas':>11}  {'omega_d_pred':>11}")
-        print(f"{'[s]':>5}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg/s]':>9}  {'[deg/s]':>10}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[kN]':>7}  {'[deg/s^2]':>11}  {'[deg/s^2]':>11}")
-        print("-"*200)
-        for d in detailed_log:
-            print(f"{d['t']:5.2f}  {d['tilt_ref']:8.2f}  {d['tilt_cmd']:8.2f}  {d['tilt_act']:8.2f}  {d['omega_des_y']:9.2f}  {d['omega_curr_y']:10.2f}  {d['pitch_err_deg']:9.2f}  {d['Kp_term']:8.2f}  {d['Kd_term']:9.2f}  {d['gimbal_y_deg']:8.2f}  {d['gim_act_y_deg']:9.2f}  {d['th_act_kN']:7.2f}  {d['omega_dot_meas']:11.2f}  {d['omega_dot_pred']:11.2f}")
+    if result.detailed_log:
+        print_detailed_log(result.detailed_log)
 
-    # --- 5. Print 1 Hz table ---
-    print("\n" + "="*130)
-    print(f"{'t':>5}  {'|pos err|':>8}  {'|vel err|':>8}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'gimbal_x':>8}  {'gimbal_y':>8}  {'thrust':>7}  {'||K||':>7}  {'dq0':>3}  {'sat':>3}")
-    print(f"{'[s]':>5}  {'[m]':>8}  {'[m/s]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[kN]':>7}  {'':>7}  {'':>3}  {'':>3}")
+    # Print 1 Hz table
+    print_1hz_table(result.table)
+
+    # Touchdown metrics
     print("-"*130)
-    for i in range(len(log_t)):
-        g = log_gimbal[i]
-        print(f"{log_t[i]:5.1f}  {log_perr[i]:8.2f}  {log_verr[i]:8.2f}  {log_tilt_ref[i]:8.2f}  {log_tilt_cmd[i]:8.2f}  {log_tilt_act[i]:8.2f}  {g[0]:8.2f}  {g[1]:8.2f}  {log_thrust[i]:7.1f}  {log_Knorm[i]:7.3f}  {log_dq0_sign[i]:>3}  {log_sat[i]:>3}")
-
-    # --- 6. Touchdown metrics ---
-    print("-"*130)
-    final_pos = x[IDX_POS]; final_vel = x[IDX_VEL]
-    speed = np.linalg.norm(final_vel)
-    tilt_final = tilt_act
-    horiz_err = np.sqrt(final_pos[1]**2 + final_pos[2]**2)
-
-    print(f"\nTouchdown: speed={speed:.2f} m/s  horiz_err={horiz_err:.2f} m  tilt={tilt_final:.2f} deg")
-    print(f"PASS" if speed < 2.0 and horiz_err < 5.0 and tilt_final < 5.0 else "FAIL")
-    return 0 if (speed < 2.0 and horiz_err < 5.0 and tilt_final < 5.0) else 1
+    print(f"\nTouchdown: speed={np.linalg.norm([result.v_vert, result.v_horiz]):.2f} m/s  horiz_err={result.horiz_err:.2f} m  tilt={result.tilt:.2f} deg")
+    print(f"PASS" if result.passed else "FAIL")
+    return 0 if result.passed else 1
 
 
 if __name__ == "__main__":
+    import numpy as np
     sys.exit(main())
