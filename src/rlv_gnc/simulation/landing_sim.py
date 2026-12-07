@@ -97,8 +97,10 @@ def simulate_landing(
         v0 = np.array(sim_cfg.init_velocity)
         m0 = vehicle.mass_wet
 
-    r_tgt = np.zeros(3)
-    v_tgt = np.zeros(3)
+    # Terminal gate: h_gate = 10 m, v_td = 0.75 m/s down
+    # UEN: x=Up, so r_tgt = [10, 0, 0], v_tgt = [-0.75, 0, 0]
+    r_tgt = np.array([10.0, 0.0, 0.0])
+    v_tgt = np.array([-0.75, 0.0, 0.0])
     t_go = 42.0  # from prior runs
 
     lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
@@ -118,13 +120,18 @@ def simulate_landing(
     ref = Trajectory.from_lcvx_solution(lcvx_res)
 
     # --- 3. CascadeController with derived gains ---
+    # omega_outer=0.1 for stable triple-pole gains (Kp=0.03, Kv=0.3, Ki=0.001)
+    # omega_outer=0.2 was too aggressive for nonlinear system
     cascade_cfg = CascadeConfig(
-        omega_outer=0.2, zeta_outer=0.8,
+        omega_outer=0.1,
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=control_cfg.control_rate,
         gimbal_rate_max_deg_s=vehicle.gimbal_rate_max_deg_s,
-        max_tilt_deg=guidance_cfg.max_tilt_deg,
-        terminal_altitude=5.0, v_td=-0.75, k_v=1.0
+        max_tilt_deg=30.0,  # Increased from 15° to 30° for terminal gate tracking
+        terminal_altitude=10.0,  # h_gate = 10 m
+        v_td=-0.75,              # v_td = 0.75 m/s down
+        k_v=1.0,
+        k_iv=0.25
     )
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
     ctrl.set_reference_trajectory(ref)
