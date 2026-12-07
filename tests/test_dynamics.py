@@ -176,13 +176,15 @@ class TestRigidBody6DOF:
         return make_initial_state(altitude=1000.0, downrange=1000.0)
 
     def test_initial_state_structure(self, initial_state):
-        assert initial_state.shape == (13,)
+        assert initial_state.shape == (14,)  # 13 states + mass
         # Position
-        assert initial_state[0] == 1000.0  # altitude
-        assert initial_state[2] == -1000.0  # downrange (negative z = north)
+        assert initial_state[0] == 1000.0  # altitude (UEN x=up)
+        assert initial_state[2] == 1000.0  # downrange (UEN z=north, positive)
         # Quaternion should be normalized
         q = initial_state[6:10]
         assert abs(np.linalg.norm(q) - 1.0) < 1e-10
+        # Mass should be default wet mass
+        assert initial_state[13] > 0.0
 
     def test_state6dof_accessors(self, initial_state):
         state = State6DOF(initial_state)

@@ -69,7 +69,7 @@ def test_thrust_uses_actual_mass():
     """
     cfg = make_config()
     cascade_cfg = CascadeConfig(
-        omega_outer=0.2, zeta_outer=0.8,
+        omega_outer=0.2,
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=50.0,
     )
@@ -128,7 +128,7 @@ def test_thrust_correction_uses_actual_mass():
     """
     cfg = make_config()
     cascade_cfg = CascadeConfig(
-        omega_outer=0.2, zeta_outer=0.8,
+        omega_outer=0.2,
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=50.0,
     )
@@ -155,9 +155,9 @@ def test_thrust_correction_uses_actual_mass():
     thrust_cmd, gimbal_cmd = ctrl.compute_control(nav_state, 0.0, nav_state)
     thrust_mag = cfg.vehicle.thrust_min + thrust_cmd * (cfg.vehicle.thrust_max - cfg.vehicle.thrust_min)
 
-    # Kp_outer = 0.2^2 = 0.04
-    # pos_err = 10m -> a_corr = -0.04 * 10 = -0.4 m/s^2
-    a_corr = -0.04 * 10.0
+    # Kp_outer = 3 * 0.2^2 = 0.12
+    # pos_err = 10m -> a_corr = -0.12 * 10 = -1.2 m/s^2
+    a_corr = -0.12 * 10.0
     expected_thrust = 18000.0 * (9.81 + a_corr)  # actual_mass * (g + a_corr)
     ref_thrust = 20000.0 * (9.81 + a_corr)       # ref_mass * (g + a_corr)
 

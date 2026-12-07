@@ -17,8 +17,9 @@ def test_F_matrix_check():
     """Test that F matrix matches finite-difference error propagation."""
 
     # Create MEKF with zero noise for clean test
+    # Use 500 Hz IMU rate to match strapdown test
     config = SensorConfig(
-        imu_rate=100.0,
+        imu_rate=500.0,
         accel_noise=0.0,
         gyro_noise=0.0,
         accel_bias_rw=0.0,
@@ -68,8 +69,8 @@ def test_F_matrix_check():
     a_meas = np.array([0.0, 0.0, 9.81])
     w_meas = np.array([0.0, 0.0, 0.0])
 
-    dt = 0.01
-    steps = 10  # 0.1s total
+    dt = 0.002
+    steps = 50  # 0.1s total at 500 Hz
 
     # Propagate TRUE state using same IMU data (simulating truth)
     # This is the "truth" propagation with the actual IMU measurements
