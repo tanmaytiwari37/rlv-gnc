@@ -38,6 +38,7 @@ class SimulationResult:
     lcvx_tf: float
     lcvx_fuel: float
     detailed_log: Optional[List[Dict[str, Any]]] = None
+    truth_log: Optional[Dict[str, Any]] = None
 
 
 def simulate_landing(
@@ -45,6 +46,7 @@ def simulate_landing(
     x0: Optional[np.ndarray] = None,
     seed: Optional[int] = None,
     log_detail: bool = False,
+    truth_log: bool = False,
     dispersions: Optional[Dict[str, float]] = None,
     atmosphere_dispersions: Optional[Dict[str, float]] = None,
     vehicle_dispersions: Optional[Dict[str, float]] = None
@@ -59,12 +61,13 @@ def simulate_landing(
         x0: Optional initial state (14 elements). If None, uses nominal from config.
         seed: Random seed for reproducibility
         log_detail: Whether to log detailed control-step data for diagnostic window
+        truth_log: Whether to log 100Hz truth data (t, r_I, v_I, q, ω_B, a_I, mass)
         dispersions: Optional state dispersions dict (pos_std, vel_std, att_std_deg, mass_std_kg, omega_std_deg_s)
         atmosphere_dispersions: Optional atmosphere dispersions dict (rho_rel_std, wind_std)
         vehicle_dispersions: Optional vehicle dispersions dict (thrust_rel_std, isp_rel_std, inertia_rel_std)
 
     Returns:
-        SimulationResult with touchdown metrics and 1 Hz log table
+        SimulationResult with touchdown metrics, 1 Hz log table, and optionally 100Hz truth log
     """
     if seed is not None:
         np.random.seed(seed)
@@ -205,6 +208,16 @@ def simulate_landing(
     final_pos = None
     final_vel = None
 
+    # Truth logging at 100Hz (dt_nav)
+    truth_log_t = []
+    truth_log_r_I = []
+    truth_log_v_I = []
+    truth_log_q = []
+    truth_log_omega_B = []
+    truth_log_a_I = []
+    truth_log_mass = []
+    next_truth_t = 0.0
+
     while t < 90.0 and x[IDX_POS][0] > 0.0:
         # Plant
         th_act, gim_act = act.step(th_cmd, gim_cmd, dt_p)
@@ -220,6 +233,23 @@ def simulate_landing(
                           vehicle=vehicle, env=env, atmosphere_rho=rho,
                           wind_vel=wind, thrust_actual=th_act_dispersed, gimbal_actual=gim_act)
         t += dt_p
+
+        # Truth logging at 100Hz (dt_nav) - log when we cross the next nav time
+        if truth_log:
+            while t >= next_truth_t - dt_p/2:
+                # Compute current acceleration by calling ODE
+                u_for_ode = np.array([th_cmd, gim_cmd[0], gim_cmd[1], gim_cmd[2]])
+                xdot = rigid_body_ode(x, u_for_ode, t, vehicle, env, rho, wind,
+                                      th_act_dispersed, gim_act)
+                a_I = xdot[IDX_VEL].copy()
+                truth_log_t.append(t)
+                truth_log_r_I.append(x[IDX_POS].copy())
+                truth_log_v_I.append(x[IDX_VEL].copy())
+                truth_log_q.append(x[IDX_QUAT].copy())
+                truth_log_omega_B.append(x[IDX_OMEGA].copy())
+                truth_log_a_I.append(a_I)
+                truth_log_mass.append(x[IDX_MASS])
+                next_truth_t += sim_cfg.dt_nav
 
         # Control
         if t >= t_cmd - dt_p/2:
@@ -435,6 +465,18 @@ def simulate_landing(
 
     max_gimbal = max(np.max(np.abs(log_gimbal), axis=0)[:2]) if log_gimbal else 0.0
 
+    truth_log_dict = None
+    if truth_log and truth_log_t:
+        truth_log_dict = {
+            't': np.array(truth_log_t),
+            'r_I': np.array(truth_log_r_I),
+            'v_I': np.array(truth_log_v_I),
+            'q': np.array(truth_log_q),
+            'omega_B': np.array(truth_log_omega_B),
+            'a_I': np.array(truth_log_a_I),
+            'mass': np.array(truth_log_mass),
+        }
+
     return SimulationResult(
         contact_time=t,
         v_vert=v_vert,
@@ -447,7 +489,8 @@ def simulate_landing(
         lcvx_status=lcvx_res.get("status", "unknown"),
         lcvx_tf=tn[-1],
         lcvx_fuel=lcvx_res.get("fuel_used", 0.0),
-        detailed_log=detailed_log if log_detail else None
+        detailed_log=detailed_log if log_detail else None,
+        truth_log=truth_log_dict
     )
 
 
