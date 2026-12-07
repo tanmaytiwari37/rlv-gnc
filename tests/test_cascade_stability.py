@@ -221,9 +221,6 @@ def test_margin_requirement():
     print("  PASS: Margin requirement test - all tested omega_outer values satisfy max_real <= -0.05")
 
 
-import pytest
-
-@pytest.mark.xfail(reason="legacy API - rewrite in Day 6", strict=False)
 def test_bandwidth_check():
     """Test that bandwidth separation check catches violations."""
     import os

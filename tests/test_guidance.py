@@ -90,7 +90,7 @@ class TestLCvX3DOF:
         """Test LCvx with initial downrange and velocity."""
         vehicle, environment, guidance = configs
 
-        r0 = np.array([1000.0, 0.0, -1000.0])
+        r0 = np.array([1000.0, 0.0, -300.0])
         v0 = np.array([-50.0, 0.0, 0.0])
         m0 = 20000.0
         r_target = np.array([0.0, 0.0, 0.0])
@@ -249,7 +249,6 @@ class TestGuidanceReplanner:
         guidance = GuidanceConfig()
         return vehicle, environment, guidance
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 8", strict=False)
     def test_replanner_creation(self, configs):
         """Test creating a replanner."""
         vehicle, environment, guidance = configs
@@ -339,7 +338,6 @@ class TestSCvX6DOF:
         )
         return vehicle, environment, guidance
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 3", strict=False)
     def test_scvx_vertical_descent(self, configs):
         """Test SCvx for vertical descent from rest."""
         vehicle, environment, guidance = configs
@@ -413,7 +411,6 @@ class TestSCvX6DOF:
         np.testing.assert_allclose(result['position'][:, -1], r_target, atol=1.0)
         np.testing.assert_allclose(result['velocity'][:, -1], v_target, atol=1.0)
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 3", strict=False)
     def test_scvx_solver_class(self, configs):
         """Test SCvX6DOF class directly."""
         vehicle, environment, guidance = configs

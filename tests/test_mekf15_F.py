@@ -173,13 +173,8 @@ def test_F_matrix_check():
 
     # Check that max relative error < 1e-2
     # Second-order agreement: error ~ O(dx^2) ~ 1% for dx ~ 0.1 rad
-    passed = max_rel_err < 1e-2
-    print(f"F-matrix check: {'PASS' if passed else 'FAIL'}")
-
-    return passed
-
+    assert max_rel_err < 1e-2, f"F mismatch {max_rel_err:.4f}"
 
 if __name__ == "__main__":
-    import sys
-    success = test_F_matrix_check()
-    sys.exit(0 if success else 1)
+    test_F_matrix_check()
+    print("Test passed")
