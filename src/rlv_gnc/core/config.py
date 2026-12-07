@@ -98,6 +98,17 @@ class SensorConfig:
         self.gnss_vel_noise = float(self.gnss_vel_noise)
         self.radar_rate = float(self.radar_rate)
         self.radar_noise = float(self.radar_noise)
+        # Assert every sensor field is a float (catches YAML string parsing issues)
+        assert isinstance(self.imu_rate, float), "imu_rate must be float"
+        assert isinstance(self.accel_noise, float), "accel_noise must be float"
+        assert isinstance(self.gyro_noise, float), "gyro_noise must be float"
+        assert isinstance(self.accel_bias_rw, float), "accel_bias_rw must be float"
+        assert isinstance(self.gyro_bias_rw, float), "gyro_bias_rw must be float"
+        assert isinstance(self.gnss_rate, float), "gnss_rate must be float"
+        assert isinstance(self.gnss_pos_noise, float), "gnss_pos_noise must be float"
+        assert isinstance(self.gnss_vel_noise, float), "gnss_vel_noise must be float"
+        assert isinstance(self.radar_rate, float), "radar_rate must be float"
+        assert isinstance(self.radar_noise, float), "radar_noise must be float"
         assert self.imu_rate > 0, "imu_rate must be positive"
         assert self.gnss_rate > 0, "gnss_rate must be positive"
         assert self.radar_rate > 0, "radar_rate must be positive"
