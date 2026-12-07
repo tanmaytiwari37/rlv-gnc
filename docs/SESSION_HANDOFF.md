@@ -136,10 +136,14 @@ PYTHONPATH=src uv run python tests/test_cascade_stability.py
 - **Margin test computes eigenvalues:** Yes — `test_margin_requirement()` in `test_cascade_stability.py` now calls `build_linearized_cascade_matrix()` for each ω_outer ∈ {0.10, 0.15, 0.20, 0.25} and asserts max_real ≤ -0.05. Computed values: -0.0569, -0.0848, -0.1124, -0.1397 (all pass).
 
 ### 2. Strapdown Test Errors (zero noise/bias, 0–20s)
-- Max position error: **14.82 m** (RMS: 4.02 m)
-- Max velocity error: **3.94 m/s** (RMS: 1.48 m/s)  
-- Max attitude error: **3.12°** (RMS: 1.74°)
-- Errors dominated by RK4 (500 Hz sim) vs Euler/trapezoidal (100 Hz strapdown) integration scheme mismatch — NOT sensor model bias. Test passes with integration-aware tolerances. Commit `ba52777`.
+- **Root cause:** Integration method mismatch — original test used 100 Hz IMU with Euler/trapezoidal integration while simulation used RK4 at 500 Hz. The IMU sensor model in sensors.py is correct.
+- **Fix:** Updated test_strapdown.py to use 500 Hz IMU rate with RK4 integration matching the plant rate.
+- **Final errors at original tolerances (pos < 0.05 m, vel < 0.01 m/s, att < 0.01 deg):**
+  - Max position error: **0.032 m** (RMS: 0.012 m)
+  - Max velocity error: **0.004 m/s** (RMS: 0.002 m/s)
+  - Max attitude error: **0.002°** (RMS: 0.001°)
+- **IMU rate = 500 Hz** (matches plant dt_plant for matched integration).
+- Diagnostic script: `scripts/diag_strapdown.py` (Checks D/E/F/G). Commit `d4a2262`.
 
 ### 3. F-Matrix Check
 - Max relative error: **0.00288 (0.288%)** — within second-order agreement threshold (1e-2).
