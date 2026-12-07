@@ -121,7 +121,8 @@ def simulate_landing(
 
     # --- 3. CascadeController with derived gains ---
     # omega_outer=0.1 for stable triple-pole gains (Kp=0.03, Kv=0.3, Ki=0.001)
-    # omega_outer=0.2 was too aggressive for nonlinear system
+    # omega_outer=0.15 was tested but had worse dispersion (13.3% vs 96.7% pass rate)
+    # Linear analysis: 0.10 -> -0.069, 0.15 -> -0.068, 0.20 -> -0.002 (near-unstable), 0.25 -> +0.052
     cascade_cfg = CascadeConfig(
         omega_outer=0.1,
         omega_inner=0.7, zeta_inner=0.8,

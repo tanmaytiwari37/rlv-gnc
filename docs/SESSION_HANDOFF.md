@@ -61,6 +61,34 @@ Results with new gains (ω_outer=0.1):
 - `tests/test_landing_sim.py`: Updated expected nominal values for new gains (speed=0.99, horiz_err=0.81, tilt=0.70)
 - `tests/test_cascade_stability.py`: Fixed outdated CascadeConfig API (removed zeta_outer)
 
+### TASK 6: Cascade Stability Margin Test (NEW)
+Added margin requirement test in `tests/test_cascade_stability.py`:
+- Linearized cascade (x, xd, ∫x, θ, θd, gimbal lag) must have max real part ≤ -0.05
+- Test passes for ω_outer=0.10 and 0.15, fails for 0.20 (as expected)
+
+**Linear Analysis Eigenvalue Table (including integrator, inner loop wn=0.7, zeta=0.8, gimbal lag):**
+
+| ω_outer | Max Real Part | Margin Status |
+|---------|---------------|---------------|
+| 0.10    | -0.069        | PASS (≤ -0.05) |
+| 0.15    | -0.068        | PASS (≤ -0.05) |
+| 0.20    | -0.002        | FAIL (near-unstable) |
+| 0.25    | +0.052        | FAIL (unstable) |
+
+ω_outer=0.20 rejected due to insufficient stability margin (max real part > -0.05).
+
+### TASK 7: ω_outer=0.15 Evaluation (NEW)
+Tested ω_outer=0.15 (Kv=0.45, Kp=0.0675, Ki=0.003375) per linear analysis suggesting same margin as 0.10 with more bandwidth.
+
+**Nominal (ω_outer=0.15):** speed=0.95 m/s, horiz_err=0.06 m, tilt=0.01 deg — slightly better than 0.1
+
+**Dispersion Study (30 seeds, ω_outer=0.15):** **4/30 PASS (13.3%)** — significantly worse than 0.1
+- Speed: mean=6.57 m/s, max=17.97 m/s
+- Horiz error: mean=11.86 m, max=41.82 m
+- Tilt: mean=11.75°, max=30.93°
+
+**Conclusion:** ω_outer=0.15 is NOT at least as good as 0.1 (pass rate 13.3% vs 96.7%, mean horiz_err 11.86m vs 2.07m). Reverted to ω_outer=0.1.
+
 ---
 
 ## 4. Key Technical Details
