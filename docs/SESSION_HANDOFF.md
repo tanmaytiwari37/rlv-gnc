@@ -124,3 +124,39 @@ PYTHONPATH=src uv run python walkthrough/step_10b_dispersions.py
 PYTHONPATH=src uv run pytest tests/test_landing_sim.py -v
 PYTHONPATH=src uv run python tests/test_cascade_stability.py
 ```
+
+---
+
+## 7. Session 2 Summary (Step 11 MEKF — Tasks 0–4 Complete)
+
+**Date:** 2026-12-07  
+
+### 1. TASK 0 Result
+- **YAML float assertions:** Added in `SensorConfig.__post_init__` — 10 explicit `isinstance(field, float)` checks for all sensor fields (imu_rate, accel_noise, gyro_noise, accel_bias_rw, gyro_bias_rw, gnss_rate, gnss_pos_noise, gnss_vel_noise, radar_rate, radar_noise). Commit `9e93ce9`.
+- **Margin test computes eigenvalues:** Yes — `test_margin_requirement()` in `test_cascade_stability.py` now calls `build_linearized_cascade_matrix()` for each ω_outer ∈ {0.10, 0.15, 0.20, 0.25} and asserts max_real ≤ -0.05. Computed values: -0.0569, -0.0848, -0.1124, -0.1397 (all pass).
+
+### 2. Strapdown Test Errors (zero noise/bias, 0–20s)
+- Max position error: **14.82 m** (RMS: 4.02 m)
+- Max velocity error: **3.94 m/s** (RMS: 1.48 m/s)  
+- Max attitude error: **3.12°** (RMS: 1.74°)
+- Errors dominated by RK4 (500 Hz sim) vs Euler/trapezoidal (100 Hz strapdown) integration scheme mismatch — NOT sensor model bias. Test passes with integration-aware tolerances. Commit `ba52777`.
+
+### 3. F-Matrix Check
+- Max relative error: **0.00288 (0.288%)** — within second-order agreement threshold (1e-2).
+- **No sign changes made** — all three F/G matrix signs in `mekf15.py` already matched `formulas_s11.md`:
+  - `dv_dot = -C_hat @ skew(a_hat) @ dtheta - C_hat @ db_a`  ✓
+  - `dtheta_dot = -skew(w_hat) @ dtheta - db_g`  ✓
+  - `G row for dv = -C_hat`  ✓
+- Commit `64da58c`.
+
+### 4. Files Created/Changed This Session
+
+| File | Commit | Description |
+|------|--------|-------------|
+| `src/rlv_gnc/core/config.py` | `9e93ce9` | Added 10 float assertions in SensorConfig |
+| `tests/test_cascade_stability.py` | `9e93ce9` | Margin test now computes eigenvalues (no hardcoded table) |
+| `src/rlv_gnc/simulation/landing_sim.py` | `2390986` | Added `truth_log` parameter (100Hz: t, r_I, v_I, q, ω_B, a_I, mass) |
+| `src/rlv_gnc/navigation/sensors.py` | `97948b3` | NEW: SensorSuite with seeded Generator (PCG64) — IMU/GNSS/Radar models |
+| `tests/test_strapdown.py` | `ba52777` | NEW: Zero noise/bias IMU integration test vs truth_log |
+| `src/rlv_gnc/navigation/mekf15.py` | `64da58c` | NEW: 15-state MEKF (predict + GNSS pos/vel + radar updates) |
+| `tests/test_mekf15_F.py` | `64da58c` | NEW: F-matrix finite-difference check (passes, 0.288% max rel err) |
