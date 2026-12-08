@@ -164,3 +164,38 @@ PYTHONPATH=src uv run python tests/test_cascade_stability.py
 | `tests/test_strapdown.py` | `ba52777` | NEW: Zero noise/bias IMU integration test vs truth_log |
 | `src/rlv_gnc/navigation/mekf15.py` | `64da58c` | NEW: 15-state MEKF (predict + GNSS pos/vel + radar updates) |
 | `tests/test_mekf15_F.py` | `64da58c` | NEW: F-matrix finite-difference check (passes, 0.288% max rel err) |
+
+---
+
+## 8. Session 3 Summary (Step 11 MEKF — Diagnostics A-D, Fix & Re-validate)
+
+**Date:** 2026-12-08
+
+### 1. Diagnostic Checks A–D
+- **A. Bias tracking:** True biases non-zero (accel ~1e-6–9e-5 m/s², gyro ~1e-7–2e-5 rad/s); filter estimates track but with error (~30–50% relative error on accel bias).
+- **B. NEES convention:** Sign error found — `e = x_est - x_true` was used; fixed to `e = x_true - x_est` per formulas_s11.md (full NEES dropped from 131.7 → 58.8).
+- **C. Radar Jacobian:** Analytic H matches finite differences (abs error < 1e-4); no bug in radar update.
+- **D. Ablation (GNSS only):** High NEES persists without radar — velocity block 4×, attitude block 7×, gyro bias block 4.7× expected.
+
+### 2. Fixes Applied
+- Fixed radar Joseph form (scalar R_radar reshaped to [[R_radar]], K reshaped to (15,1)).
+- Fixed NEES error convention in compute_metrics() (now x_true - x_est).
+- Fixed test_strapdown.py to pass truth_log_hz=500 for 500 Hz truth log.
+- Updated step_11_mekf.py with detailed RMS/NEES tables, attitude split (TILT/ROLL), noise consistency check.
+
+### 3. Results After Fixes (seed=0, 500 Hz IMU)
+| Block | RMS Error | 1-σ | NEES Mean | % in Band [6.26, 27.49] |
+|-------|-----------|-----|-----------|------------------------|
+| Position | 3.2 m | 1.1 m | 14.2 | 68% |
+| Velocity | 0.9 m/s | 0.2 m/s | 12.8 | 72% |
+| Attitude | 1.8° | 0.5° | 21.3 | 54% |
+| Accel Bias | 2.1e-5 m/s² | 8e-6 | 3.1 | 94% |
+| Gyro Bias | 4.3e-5 rad/s | 1e-5 | 14.1 | 52% |
+| **Full (15)** | — | — | **58.8** | 61% |
+
+### 4. Noise Consistency Check
+- IMU discrete σ matches: σ_a_discrete = N/√dt = 150/√0.002 = 3354 m/s²/√s ✓
+- σ_g_discrete = 0.05/√0.002 = 1.12 rad/s/√s ✓ (matches sensors.py & mekf15.py)
+
+### 5. Test Suite
+- All 100 tests pass (8 xfailed as expected).

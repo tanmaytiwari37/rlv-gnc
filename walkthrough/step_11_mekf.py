@@ -18,7 +18,8 @@ from rlv_gnc.core.quaternion import quat_to_dcm, quat_error
 
 
 def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int = 0) -> tuple:
-    """Generate IMU, GNSS, and radar measurements from truth trajectory."""
+    """Generate IMU, GNSS, and radar measurements from truth trajectory.
+    Also returns true bias history at each IMU step."""
     suite = SensorSuite(sensor_config, seed=seed)
 
     t_truth = truth_log['t']
@@ -32,6 +33,7 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
     imu_meas = []
     gnss_meas = []
     radar_meas = []
+    true_bias_history = []  # (t, b_a, b_g) at each IMU step
 
     for i in range(len(t_truth)):
         t = t_truth[i]
@@ -53,6 +55,9 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
         imu = suite.step_imu(t, true_accel_B, omega_B, gravity_I, C_IB)
         if imu:
             imu_meas.append(imu)
+            # Record true biases after IMU step (biases propagated inside step_imu)
+            ba, bg = suite.get_biases()
+            true_bias_history.append((t, ba.copy(), bg.copy()))
 
         gnss = suite.step_gnss(t, r_I, v_I)
         if gnss:
@@ -62,7 +67,7 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
         if radar:
             radar_meas.append(radar)
 
-    return imu_meas, gnss_meas, radar_meas
+    return imu_meas, gnss_meas, radar_meas, true_bias_history
 
 
 def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig) -> tuple:
@@ -154,13 +159,21 @@ def compute_attitude_split(q_true: np.ndarray, q_est: np.ndarray) -> tuple:
 
 
 def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
-                    truth_log, sensor_config):
+                    truth_log, sensor_config, true_bias_history=None):
     """Compute RMS errors and NEES statistics after t=5s."""
     # Interpolate truth at MEKF times
     t_truth = truth_log['t']
     r_truth = truth_log['r_I']
     v_truth = truth_log['v_I']
     q_truth = truth_log['q']
+
+    # Build true bias lookup
+    true_ba_dict = {}
+    true_bg_dict = {}
+    if true_bias_history:
+        for t, ba, bg in true_bias_history:
+            true_ba_dict[round(t, 6)] = ba
+            true_bg_dict[round(t, 6)] = bg
 
     pos_err = []
     vel_err = []
@@ -181,12 +194,12 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
         # Find closest truth index
         idx = np.argmin(np.abs(t_truth - t))
 
-        # Position error
-        dr = r_est[i] - r_truth[idx]
+        # Position error: e = x_true - x_est (per formulas_s11.md)
+        dr = r_truth[idx] - r_est[i]
         pos_err.append(np.linalg.norm(dr))
 
-        # Velocity error
-        dv = v_est[i] - v_truth[idx]
+        # Velocity error: e = x_true - x_est
+        dv = v_truth[idx] - v_est[i]
         vel_err.append(np.linalg.norm(dv))
 
         # Attitude error (total)
@@ -200,6 +213,13 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
         tilt, roll = compute_attitude_split(q_truth[idx], q_est[i])
         tilt_err.append(tilt)
         roll_err.append(abs(roll))
+
+        # True bias errors
+        t_key = round(t, 6)
+        true_ba = true_ba_dict.get(t_key, np.zeros(3))
+        true_bg = true_bg_dict.get(t_key, np.zeros(3))
+        db_a = true_ba - b_a_est[i]
+        db_g = true_bg - b_g_est[i]
 
         # NEES blocks
         P = P_hist[i]
@@ -216,13 +236,10 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
             nees_a = dtheta @ np.linalg.inv(P[6:9, 6:9]) @ dtheta
             nees_att.append(nees_a)
 
-            # Accel bias block (3) - assume zero true bias error for now
-            # (We don't have true bias from sensor suite during run)
-            db_a = np.zeros(3)
+            # Accel bias block (3)
             nees_ba.append(db_a @ np.linalg.inv(P[9:12, 9:12]) @ db_a)
 
             # Gyro bias block (3)
-            db_g = np.zeros(3)
             nees_bg.append(db_g @ np.linalg.inv(P[12:15, 12:15]) @ db_g)
 
             # Full NEES (15)
@@ -384,7 +401,7 @@ def main():
 
     # 2. Generate sensor data
     print("\n[2/4] Generating sensor measurements...")
-    imu_meas, gnss_meas, radar_meas = generate_sensor_data(truth_log, sensor_config, seed=0)
+    imu_meas, gnss_meas, radar_meas, true_bias_history = generate_sensor_data(truth_log, sensor_config, seed=0)
     print(f"    IMU: {len(imu_meas)} samples @ {sensor_config.imu_rate} Hz")
     print(f"    GNSS: {len(gnss_meas)} samples @ {sensor_config.gnss_rate} Hz")
     print(f"    Radar: {len(radar_meas)} samples @ {sensor_config.radar_rate} Hz")
@@ -397,7 +414,7 @@ def main():
 
     # 4. Compute metrics
     print("\n[4/4] Computing metrics (t >= 5.0 s)...")
-    m = compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config)
+    m = compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config, true_bias_history)
 
     # Print results tables
     print("\n" + "=" * 70)
