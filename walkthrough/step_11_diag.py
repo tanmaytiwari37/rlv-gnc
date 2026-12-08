@@ -65,7 +65,7 @@ def check_A_biases(imu_meas, gnss_meas, radar_meas, sensor_config, truth_log):
 
         suite.step_imu(t, true_accel_B, omega_B, gravity_I, C_IB)
         suite.step_gnss(t, r_I, v_I)
-        suite.step_radar(t, r_I[0])
+        suite.step_radar(t, r_I, C_IB)
 
         if abs(t - 0.0) < 0.01 or abs(t - 10.0) < 0.01 or abs(t - 20.0) < 0.01 or abs(t - 40.0) < 0.01:
             ba, bg = suite.get_biases()
@@ -515,7 +515,7 @@ def main():
         if gnss:
             gnss_meas.append(gnss)
 
-        radar = suite.step_radar(t, r_I[0])
+        radar = suite.step_radar(t, r_I, C_IB)
         if radar:
             radar_meas.append(radar)
 

@@ -69,7 +69,7 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
         if gnss:
             gnss_meas.append(gnss)
 
-        radar = suite.step_radar(t, r_I[0])
+        radar = suite.step_radar(t, r_I, C_IB)
         if radar:
             radar_meas.append(radar)
 

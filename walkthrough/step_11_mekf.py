@@ -14,7 +14,7 @@ from rlv_gnc.core.config import load_config, SensorConfig
 from rlv_gnc.simulation.landing_sim import simulate_landing
 from rlv_gnc.navigation.sensors import SensorSuite, IMUMeasurement, GNSSMeasurement, RadarMeasurement
 from rlv_gnc.navigation.mekf15 import MEKF15, MEKFConfig, MEKFState, create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_error
+from rlv_gnc.core.quaternion import quat_to_dcm, quat_error, quat_mul, quat_normalize
 
 
 def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int = 0) -> tuple:
@@ -63,23 +63,32 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
         if gnss:
             gnss_meas.append(gnss)
 
-        radar = suite.step_radar(t, r_I[0])  # altitude = x in UEN
+        radar = suite.step_radar(t, r_I, C_IB)
         if radar:
             radar_meas.append(radar)
 
     return imu_meas, gnss_meas, radar_meas, true_bias_history
 
 
-def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig, sim_config) -> tuple:
-    """Run MEKF15 offline over sensor data."""
+def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig,
+                     truth_log, true_bias_history, seed=0) -> tuple:
+    """Run MEKF15 offline over sensor data.
+
+    Initializes from TRUTH + error drawn from P0 (standard NEES setup).
+    """
+    from rlv_gnc.core.quaternion import quat_mul, quat_normalize
+
     mekf = create_mekf15(sensor_config)
-
-    # Initialize from simulation config initial conditions (match truth_log)
-    r0 = np.array([sim_config.init_altitude, 0.0, sim_config.init_downrange])
-    v0 = np.array(sim_config.init_velocity)
-    q0 = np.array([1.0, 0.0, 0.0, 0.0])
-
-    state = mekf.initialize(r0, v0, q0)
+    rng = np.random.default_rng(seed + 1000)
+    P0 = np.diag([10.0]*3 + [1.0]*3 + [np.deg2rad(1.0)**2]*3 + [1e-4]*3 + [1e-6]*3)
+    dx0 = rng.multivariate_normal(np.zeros(15), P0)          # dx0 = x_true - x_est
+    r_t, v_t, q_t = truth_log['r_I'][0], truth_log['v_I'][0], truth_log['q'][0]
+    _, ba_t, bg_t = true_bias_history[0]
+    dq = quat_normalize(np.array([1.0, *(0.5 * dx0[6:9])]))
+    dq_conj = np.array([dq[0], -dq[1], -dq[2], -dq[3]])
+    q0 = quat_normalize(quat_mul(q_t, dq_conj))              # so that q_true = q_est ⊗ dq
+    state = mekf.initialize(r_t - dx0[0:3], v_t - dx0[3:6], q0, P0=P0,
+                            b_a=ba_t - dx0[9:12], b_g=bg_t - dx0[12:15])
 
     # Organize measurements by time
     gnss_dict = {m.t: m for m in gnss_meas}
@@ -94,7 +103,7 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     b_g_est = []
     P_hist = []
 
-    for imu in imu_meas:
+    for imu in imu_meas[1:]:  # filter starts at truth_log t[0] == imu_meas[0]
         t = imu.t
 
         # Predict - use actual IMU dt (500 Hz = 0.002s)
@@ -202,11 +211,13 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
         dv = v_truth[idx] - v_est[i]
         vel_err.append(np.linalg.norm(dv))
 
-        # Attitude error (total)
-        q_err = quat_error(q_truth[idx], q_est[i])
-        if q_err[0] < 0:
-            q_err = -q_err
-        dtheta = 2.0 * q_err[1:]
+        # Attitude error (total) - explicit convention: dq = q_est^-1 ⊗ q_true
+        qe = q_est[i]
+        qe_conj = np.array([qe[0], -qe[1], -qe[2], -qe[3]])
+        dqe = quat_mul(qe_conj, q_truth[idx])
+        if dqe[0] < 0:
+            dqe = -dqe
+        dtheta = 2.0 * dqe[1:]
         att_err.append(np.degrees(np.linalg.norm(dtheta)))
 
         # Attitude split
@@ -409,7 +420,7 @@ def main():
     # 3. Run MEKF offline
     print("\n[3/4] Running MEKF15 offline...")
     (t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist) = run_mekf_offline(
-        imu_meas, gnss_meas, radar_meas, sensor_config, cfg.sim)
+        imu_meas, gnss_meas, radar_meas, sensor_config, truth_log, true_bias_history, seed=0)
     print(f"    MEKF steps: {len(t_hist)}")
 
     # 4. Compute metrics

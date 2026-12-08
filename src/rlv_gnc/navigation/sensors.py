@@ -165,13 +165,17 @@ class SensorSuite:
 
         return GNSSMeasurement(t=t, pos=pos_meas, vel=vel_meas)
 
-    def step_radar(self, t: float, true_altitude: float) -> Optional[RadarMeasurement]:
+    def step_radar(self, t: float, true_pos_I: np.ndarray, C_IB: np.ndarray) -> Optional[RadarMeasurement]:
         """
         Generate radar altimeter measurement at time t if measurement is due.
 
+        Radar model: rho = h / c + n_rho, where h = e1^T r_I (altitude),
+        c = e1^T C_IB e1 = C_IB[0,0] = cos(tilt) (from formulas_s11.md).
+
         Args:
             t: Current time [s]
-            true_altitude: True altitude above ground [m]
+            true_pos_I: True position in inertial frame (UEN) [m] (3,)
+            C_IB: DCM from body to inertial (3,3)
 
         Returns:
             RadarMeasurement if measurement is due, None otherwise
@@ -179,11 +183,21 @@ class SensorSuite:
         if t + 1e-12 < self._next_radar_t:
             return None
 
-        altitude_meas = true_altitude + self.rng.normal(0, self.radar_noise_std)
+        h = true_pos_I[0]  # altitude (x-component in UEN)
+        c = C_IB[0, 0]     # cos(tilt)
+
+        if abs(c) < 1e-6:
+            # Near 90 deg tilt, radar measurement unreliable
+            # Return None or use altitude as fallback
+            rho_true = h
+        else:
+            rho_true = h / c
+
+        rho_meas = rho_true + self.rng.normal(0, self.radar_noise_std)
 
         self._next_radar_t += self.dt_radar
 
-        return RadarMeasurement(t=t, altitude=altitude_meas)
+        return RadarMeasurement(t=t, altitude=rho_meas)
 
     def get_biases(self) -> Tuple[np.ndarray, np.ndarray]:
         """Get current bias estimates (for truth comparison)."""
