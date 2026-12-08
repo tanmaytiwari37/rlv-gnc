@@ -47,6 +47,7 @@ def simulate_landing(
     seed: Optional[int] = None,
     log_detail: bool = False,
     truth_log: bool = False,
+    truth_log_hz: float = 100.0,
     dispersions: Optional[Dict[str, float]] = None,
     atmosphere_dispersions: Optional[Dict[str, float]] = None,
     vehicle_dispersions: Optional[Dict[str, float]] = None
@@ -61,13 +62,14 @@ def simulate_landing(
         x0: Optional initial state (14 elements). If None, uses nominal from config.
         seed: Random seed for reproducibility
         log_detail: Whether to log detailed control-step data for diagnostic window
-        truth_log: Whether to log 100Hz truth data (t, r_I, v_I, q, ω_B, a_I, mass)
+        truth_log: Whether to log truth data (t, r_I, v_I, q, ω_B, a_I, mass)
+        truth_log_hz: Truth logging rate in Hz (default 100)
         dispersions: Optional state dispersions dict (pos_std, vel_std, att_std_deg, mass_std_kg, omega_std_deg_s)
         atmosphere_dispersions: Optional atmosphere dispersions dict (rho_rel_std, wind_std)
         vehicle_dispersions: Optional vehicle dispersions dict (thrust_rel_std, isp_rel_std, inertia_rel_std)
 
     Returns:
-        SimulationResult with touchdown metrics, 1 Hz log table, and optionally 100Hz truth log
+        SimulationResult with touchdown metrics, 1 Hz log table, and optionally truth log
     """
     if seed is not None:
         np.random.seed(seed)
@@ -208,7 +210,8 @@ def simulate_landing(
     final_pos = None
     final_vel = None
 
-    # Truth logging at 100Hz (dt_nav)
+    # Truth logging at specified rate
+    dt_truth = 1.0 / truth_log_hz
     truth_log_t = []
     truth_log_r_I = []
     truth_log_v_I = []
@@ -234,7 +237,7 @@ def simulate_landing(
                           wind_vel=wind, thrust_actual=th_act_dispersed, gimbal_actual=gim_act)
         t += dt_p
 
-        # Truth logging at 100Hz (dt_nav) - log when we cross the next nav time
+        # Truth logging at specified Hz - log when we cross the next nav time
         if truth_log:
             while t >= next_truth_t - dt_p/2:
                 # Compute current acceleration by calling ODE
@@ -249,7 +252,7 @@ def simulate_landing(
                 truth_log_omega_B.append(x[IDX_OMEGA].copy())
                 truth_log_a_I.append(a_I)
                 truth_log_mass.append(x[IDX_MASS])
-                next_truth_t += sim_cfg.dt_nav
+                next_truth_t += dt_truth
 
         # Control
         if t >= t_cmd - dt_p/2:

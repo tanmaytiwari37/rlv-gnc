@@ -49,7 +49,7 @@ def run_strapdown_test():
 
     # Run simulation with truth logging at 500 Hz
     print("Running simulation with truth logging (500 Hz)...")
-    result = simulate_landing(cfg, seed=42, truth_log=True)
+    result = simulate_landing(cfg, seed=42, truth_log=True, truth_log_hz=500.0)
 
     if result.truth_log is None:
         raise RuntimeError("Truth log not generated")

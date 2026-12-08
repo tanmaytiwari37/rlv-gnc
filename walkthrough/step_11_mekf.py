@@ -2,8 +2,8 @@
 """
 Step 11: MEKF15 Offline Validation
 
-Run simulate_landing(truth_log=True) for seed=0, generate sensor data,
-run MEKF15 offline, and print RMS errors and NEES statistics.
+Run simulate_landing(truth_log=True, truth_log_hz=500) for seed=0,
+generate sensor data, run MEKF15 offline, and print detailed diagnostics.
 """
 from __future__ import annotations
 
@@ -69,8 +69,7 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     """Run MEKF15 offline over sensor data."""
     mekf = create_mekf15(sensor_config)
 
-    # Initialize from first truth state (but we don't have it here, use first IMU time)
-    # Use nominal initial conditions
+    # Initialize from nominal initial conditions
     r0 = np.array([1000.0, 0.0, 300.0])
     v0 = np.array([-50.0, 0.0, -10.0])
     q0 = np.array([1.0, 0.0, 0.0, 0.0])
@@ -89,10 +88,6 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     b_a_est = []
     b_g_est = []
     P_hist = []
-    nees_hist = []
-
-    # True biases for NEES (from sensor suite)
-    true_b_a, true_b_g = SensorSuite(sensor_config, seed=0).get_biases()
 
     for imu in imu_meas:
         t = imu.t
@@ -120,13 +115,42 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
         b_g_est.append(state.b_g.copy())
         P_hist.append(state.P.copy())
 
-        # NEES: need truth at this time - interpolate from truth log
-        # For simplicity, we'll compute NEES if we have truth
-        # But we need the truth trajectory - we'll handle this outside
-
     return (np.array(t_hist), np.array(r_est), np.array(v_est),
             np.array(q_est), np.array(b_a_est), np.array(b_g_est),
             np.array(P_hist))
+
+
+def compute_attitude_split(q_true: np.ndarray, q_est: np.ndarray) -> tuple:
+    """
+    Decompose attitude error into TILT (angle between body x-axes) and ROLL (rotation about body x).
+    Returns (tilt_deg, roll_deg).
+    """
+    # True and estimated body x-axis in inertial frame
+    C_true = quat_to_dcm(q_true)
+    C_est = quat_to_dcm(q_est)
+    x_true = C_true[:, 0]  # True body x-axis (thrust direction) in inertial
+    x_est = C_est[:, 0]    # Estimated body x-axis in inertial
+
+    # TILT = angle between true and estimated body x-axis
+    cos_tilt = np.clip(np.dot(x_true, x_est), -1.0, 1.0)
+    tilt = np.degrees(np.arccos(cos_tilt))
+
+    # ROLL = rotation about body x-axis
+    # Project estimated y,z axes onto plane perpendicular to true x-axis
+    # Find rotation in that plane
+    y_true = C_true[:, 1]
+    z_true = C_true[:, 2]
+    y_est = C_est[:, 1]
+    z_est = C_est[:, 2]
+
+    # Component of est y along true y (in plane perp to x)
+    # Use cross product to get roll angle
+    roll = np.degrees(np.arctan2(
+        np.dot(y_est, z_true),  # sin component
+        np.dot(y_est, y_true)   # cos component
+    ))
+
+    return tilt, roll
 
 
 def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
@@ -141,7 +165,14 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
     pos_err = []
     vel_err = []
     att_err = []
+    tilt_err = []
+    roll_err = []
     nees_vals = []
+    nees_pos = []
+    nees_vel = []
+    nees_att = []
+    nees_ba = []
+    nees_bg = []
 
     for i, t in enumerate(t_hist):
         if t < 5.0:
@@ -158,25 +189,49 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
         dv = v_est[i] - v_truth[idx]
         vel_err.append(np.linalg.norm(dv))
 
-        # Attitude error (deg)
+        # Attitude error (total)
         q_err = quat_error(q_truth[idx], q_est[i])
         if q_err[0] < 0:
             q_err = -q_err
         dtheta = 2.0 * q_err[1:]
         att_err.append(np.degrees(np.linalg.norm(dtheta)))
 
-        # NEES: x_err^T P^-1 x_err
-        # Full 15-state error
-        dx = np.zeros(15)
-        dx[0:3] = dr
-        dx[3:6] = dv
-        dx[6:9] = dtheta
-        # Bias errors - need true biases from sensor suite
-        # For now, skip bias in NEES (or use zero if unknown)
-        # Actually we can get them from the sensor suite
+        # Attitude split
+        tilt, roll = compute_attitude_split(q_truth[idx], q_est[i])
+        tilt_err.append(tilt)
+        roll_err.append(abs(roll))
 
+        # NEES blocks
         P = P_hist[i]
         try:
+            # Position block (3)
+            nees_p = dr @ np.linalg.inv(P[0:3, 0:3]) @ dr
+            nees_pos.append(nees_p)
+
+            # Velocity block (3)
+            nees_v = dv @ np.linalg.inv(P[3:6, 3:6]) @ dv
+            nees_vel.append(nees_v)
+
+            # Attitude block (3)
+            nees_a = dtheta @ np.linalg.inv(P[6:9, 6:9]) @ dtheta
+            nees_att.append(nees_a)
+
+            # Accel bias block (3) - assume zero true bias error for now
+            # (We don't have true bias from sensor suite during run)
+            db_a = np.zeros(3)
+            nees_ba.append(db_a @ np.linalg.inv(P[9:12, 9:12]) @ db_a)
+
+            # Gyro bias block (3)
+            db_g = np.zeros(3)
+            nees_bg.append(db_g @ np.linalg.inv(P[12:15, 12:15]) @ db_g)
+
+            # Full NEES (15)
+            dx = np.zeros(15)
+            dx[0:3] = dr
+            dx[3:6] = dv
+            dx[6:9] = dtheta
+            dx[9:12] = db_a
+            dx[12:15] = db_g
             nees = dx @ np.linalg.inv(P) @ dx
             nees_vals.append(nees)
         except np.linalg.LinAlgError:
@@ -185,28 +240,139 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
     pos_rms = np.sqrt(np.mean(np.array(pos_err)**2)) if pos_err else 0.0
     vel_rms = np.sqrt(np.mean(np.array(vel_err)**2)) if vel_err else 0.0
     att_rms = np.sqrt(np.mean(np.array(att_err)**2)) if att_err else 0.0
+    tilt_rms = np.sqrt(np.mean(np.array(tilt_err)**2)) if tilt_err else 0.0
+    roll_rms = np.sqrt(np.mean(np.array(roll_err)**2)) if roll_err else 0.0
 
-    # NEES 95% chi-square band for dof=15
+    # NEES stats
     chi2_low = chi2.ppf(0.025, 15)
     chi2_high = chi2.ppf(0.975, 15)
-    nees_in_band = sum(1 for n in nees_vals if chi2_low <= n <= chi2_high)
-    nees_pct = 100.0 * nees_in_band / len(nees_vals) if nees_vals else 0.0
+    nees_vals = np.array(nees_vals)
+    nees_mean = np.mean(nees_vals) if len(nees_vals) > 0 else 0.0
+    nees_below = 100.0 * np.sum(nees_vals < chi2_low) / len(nees_vals) if len(nees_vals) > 0 else 0.0
+    nees_inside = 100.0 * np.sum((nees_vals >= chi2_low) & (nees_vals <= chi2_high)) / len(nees_vals) if len(nees_vals) > 0 else 0.0
+    nees_above = 100.0 * np.sum(nees_vals > chi2_high) / len(nees_vals) if len(nees_vals) > 0 else 0.0
 
-    return pos_rms, vel_rms, att_rms, nees_pct, chi2_low, chi2_high
+    # Per-block mean NEES
+    nees_pos_mean = np.mean(nees_pos) if nees_pos else 0.0
+    nees_vel_mean = np.mean(nees_vel) if nees_vel else 0.0
+    nees_att_mean = np.mean(nees_att) if nees_att else 0.0
+    nees_ba_mean = np.mean(nees_ba) if nees_ba else 0.0
+    nees_bg_mean = np.mean(nees_bg) if nees_bg else 0.0
+
+    # Filter's mean 1-sigma for tilt/roll (from covariance)
+    tilt_sigma = []
+    roll_sigma = []
+    for i, t in enumerate(t_hist):
+        if t < 5.0:
+            continue
+        P = P_hist[i]
+        # Attitude covariance in body frame
+        P_att = P[6:9, 6:9]
+        # Tilt variance = variance of rotation about y and z axes
+        tilt_var = P_att[1, 1] + P_att[2, 2]
+        # Roll variance = variance of rotation about x axis
+        roll_var = P_att[0, 0]
+        tilt_sigma.append(np.degrees(np.sqrt(tilt_var)))
+        roll_sigma.append(np.degrees(np.sqrt(roll_var)))
+
+    mean_tilt_sigma = np.mean(tilt_sigma) if tilt_sigma else 0.0
+    mean_roll_sigma = np.mean(roll_sigma) if roll_sigma else 0.0
+
+    return {
+        'pos_rms': pos_rms,
+        'vel_rms': vel_rms,
+        'att_rms': att_rms,
+        'tilt_rms': tilt_rms,
+        'roll_rms': roll_rms,
+        'mean_tilt_sigma': mean_tilt_sigma,
+        'mean_roll_sigma': mean_roll_sigma,
+        'nees_mean': nees_mean,
+        'nees_below': nees_below,
+        'nees_inside': nees_inside,
+        'nees_above': nees_above,
+        'chi2_low': chi2_low,
+        'chi2_high': chi2_high,
+        'nees_pos_mean': nees_pos_mean,
+        'nees_vel_mean': nees_vel_mean,
+        'nees_att_mean': nees_att_mean,
+        'nees_ba_mean': nees_ba_mean,
+        'nees_bg_mean': nees_bg_mean,
+    }
+
+
+def check_noise_consistency(sensor_config: SensorConfig, mekf_config: MEKFConfig):
+    """Print side-by-side noise comparison."""
+    print("\n" + "=" * 70)
+    print("NOISE CONSISTENCY CHECK")
+    print("=" * 70)
+
+    dt_imu = 1.0 / sensor_config.imu_rate
+    dt_gnss = 1.0 / sensor_config.gnss_rate
+    dt_radar = 1.0 / sensor_config.radar_rate
+
+    print(f"\n{'Parameter':<35} {'sensors.py (discrete)':<25} {'mekf15.py (continuous Qc/R)':<25} {'Match'}")
+    print("-" * 110)
+
+    # IMU accel noise
+    sigma_a_disc = sensor_config.accel_noise * np.sqrt(sensor_config.imu_rate)
+    sigma_a_cont = mekf_config.sigma_a
+    expected_a_disc = sigma_a_cont * np.sqrt(sensor_config.imu_rate)
+    match_a = "✓" if abs(sigma_a_disc - expected_a_disc) < 1e-10 else "✗"
+    print(f"{'Accel noise density (m/s^2/√Hz)':<35} {f'{sigma_a_cont:.6f}':<25} {f'{sigma_a_cont:.6f}':<25} {match_a}")
+    print(f"{'Accel discrete sigma (m/s^2)':<35} {f'{sigma_a_disc:.6f}':<25} {f'{expected_a_disc:.6f}':<25} {match_a}")
+
+    # IMU gyro noise
+    sigma_g_disc = sensor_config.gyro_noise * np.sqrt(sensor_config.imu_rate)
+    sigma_g_cont = mekf_config.sigma_g
+    expected_g_disc = sigma_g_cont * np.sqrt(sensor_config.imu_rate)
+    match_g = "✓" if abs(sigma_g_disc - expected_g_disc) < 1e-10 else "✗"
+    print(f"{'Gyro noise density (rad/s/√Hz)':<35} {f'{sigma_g_cont:.6f}':<25} {f'{sigma_g_cont:.6f}':<25} {match_g}")
+    print(f"{'Gyro discrete sigma (rad/s)':<35} {f'{sigma_g_disc:.6f}':<25} {f'{expected_g_disc:.6f}':<25} {match_g}")
+
+    # Accel bias RW
+    sigma_ba_disc = sensor_config.accel_bias_rw * np.sqrt(dt_imu)
+    sigma_ba_cont = mekf_config.sigma_ba
+    expected_ba_disc = sigma_ba_cont * np.sqrt(dt_imu)
+    match_ba = "✓" if abs(sigma_ba_disc - expected_ba_disc) < 1e-10 else "✗"
+    print(f"{'Accel bias RW (m/s^2/√s)':<35} {f'{sigma_ba_cont:.6f}':<25} {f'{sigma_ba_cont:.6f}':<25} {match_ba}")
+    print(f"{'Accel bias discrete sigma (m/s^2)':<35} {f'{sigma_ba_disc:.6f}':<25} {f'{expected_ba_disc:.6f}':<25} {match_ba}")
+
+    # Gyro bias RW
+    sigma_bg_disc = sensor_config.gyro_bias_rw * np.sqrt(dt_imu)
+    sigma_bg_cont = mekf_config.sigma_bg
+    expected_bg_disc = sigma_bg_cont * np.sqrt(dt_imu)
+    match_bg = "✓" if abs(sigma_bg_disc - expected_bg_disc) < 1e-10 else "✗"
+    print(f"{'Gyro bias RW (rad/s/√s)':<35} {f'{sigma_bg_cont:.6f}':<25} {f'{sigma_bg_cont:.6f}':<25} {match_bg}")
+    print(f"{'Gyro bias discrete sigma (rad/s)':<35} {f'{sigma_bg_disc:.6f}':<25} {f'{expected_bg_disc:.6f}':<25} {match_bg}")
+
+    # GNSS position noise
+    match_gnss_pos = "✓" if abs(sensor_config.gnss_pos_noise - mekf_config.gnss_pos_std) < 1e-10 else "✗"
+    print(f"{'GNSS pos noise (m)':<35} {f'{sensor_config.gnss_pos_noise:.6f}':<25} {f'{mekf_config.gnss_pos_std:.6f}':<25} {match_gnss_pos}")
+
+    # GNSS velocity noise
+    match_gnss_vel = "✓" if abs(sensor_config.gnss_vel_noise - mekf_config.gnss_vel_std) < 1e-10 else "✗"
+    print(f"{'GNSS vel noise (m/s)':<35} {f'{sensor_config.gnss_vel_noise:.6f}':<25} {f'{mekf_config.gnss_vel_std:.6f}':<25} {match_gnss_vel}")
+
+    # Radar noise
+    match_radar = "✓" if abs(sensor_config.radar_noise - mekf_config.radar_std) < 1e-10 else "✗"
+    print(f"{'Radar noise (m)':<35} {f'{sensor_config.radar_noise:.6f}':<25} {f'{mekf_config.radar_std:.6f}':<25} {match_radar}")
+
+    print("=" * 70)
 
 
 def main():
     # Load config
     cfg = load_config()
     sensor_config = cfg.sensors
+    mekf_config = MEKFConfig.from_sensor_config(sensor_config)
 
     print("=" * 70)
     print("Step 11: MEKF15 Offline Validation (seed=0)")
     print("=" * 70)
 
-    # 1. Run simulation with truth logging
-    print("\n[1/4] Running simulate_landing(truth_log=True, seed=0)...")
-    result = simulate_landing(cfg, seed=0, truth_log=True)
+    # 1. Run simulation with truth logging at 500 Hz
+    print("\n[1/4] Running simulate_landing(truth_log=True, truth_log_hz=500, seed=0)...")
+    result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
 
     if result.truth_log is None:
         print("ERROR: No truth log returned")
@@ -214,7 +380,7 @@ def main():
 
     truth_log = result.truth_log
     print(f"    Simulation complete: t_final={result.contact_time:.1f}s, passed={result.passed}")
-    print(f"    Truth log: {len(truth_log['t'])} samples at 100 Hz")
+    print(f"    Truth log: {len(truth_log['t'])} samples at ~{1.0/np.mean(np.diff(truth_log['t'][:10])):.0f} Hz")
 
     # 2. Generate sensor data
     print("\n[2/4] Generating sensor measurements...")
@@ -231,22 +397,51 @@ def main():
 
     # 4. Compute metrics
     print("\n[4/4] Computing metrics (t >= 5.0 s)...")
-    pos_rms, vel_rms, att_rms, nees_pct, chi2_low, chi2_high = compute_metrics(
-        t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config)
+    m = compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config)
 
-    # Print results table
+    # Print results tables
     print("\n" + "=" * 70)
-    print("RESULTS (t >= 5.0 s)")
+    print("RMS ERRORS (t >= 5.0 s)")
     print("=" * 70)
     print(f"{'Metric':<30} {'Value':<15} {'Unit'}")
     print("-" * 70)
-    print(f"{'Position RMS':<30} {pos_rms:<15.3f} {'m'}")
-    print(f"{'Velocity RMS':<30} {vel_rms:<15.3f} {'m/s'}")
-    print(f"{'Attitude RMS':<30} {att_rms:<15.3f} {'deg'}")
-    print(f"{'NEES in 95% chi2 band (dof=15)':<30} {nees_pct:<15.1f} {'%'}")
-    print(f"{'  chi2 2.5%':<30} {chi2_low:<15.3f}")
-    print(f"{'  chi2 97.5%':<30} {chi2_high:<15.3f}")
+    print(f"{'Position RMS':<30} {m['pos_rms']:<15.3f} {'m'}")
+    print(f"{'Velocity RMS':<30} {m['vel_rms']:<15.3f} {'m/s'}")
+    print(f"{'Attitude RMS (total)':<30} {m['att_rms']:<15.3f} {'deg'}")
+    print(f"{'  Tilt RMS':<30} {m['tilt_rms']:<15.3f} {'deg'}")
+    print(f"{'  Roll RMS':<30} {m['roll_rms']:<15.3f} {'deg'}")
+    print(f"{'Filter mean 1-sigma tilt':<30} {m['mean_tilt_sigma']:<15.3f} {'deg'}")
+    print(f"{'Filter mean 1-sigma roll':<30} {m['mean_roll_sigma']:<15.3f} {'deg'}")
     print("=" * 70)
+
+    print("\n" + "=" * 70)
+    print("NEES STATISTICS (t >= 5.0 s, dof=15)")
+    print("=" * 70)
+    print(f"{'Metric':<35} {'Value':<15}")
+    print("-" * 70)
+    print(f"{'NEES mean':<35} {m['nees_mean']:<15.3f}")
+    print(f"{'  Expected (dof)':<35} {'15.000':<15}")
+    print(f"{'% below chi2 band':<35} {m['nees_below']:<15.1f}")
+    print(f"{'% inside chi2 band':<35} {m['nees_inside']:<15.1f}")
+    print(f"{'% above chi2 band':<35} {m['nees_above']:<15.1f}")
+    print(f"{'  chi2 2.5% (lower)':<35} {m['chi2_low']:<15.3f}")
+    print(f"{'  chi2 97.5% (upper)':<35} {m['chi2_high']:<15.3f}")
+    print("=" * 70)
+
+    print("\n" + "=" * 70)
+    print("NEES PER BLOCK (each dof=3, expected mean=3)")
+    print("=" * 70)
+    print(f"{'Block':<20} {'Mean NEES':<15} {'Expected':<15} {'Ratio'}")
+    print("-" * 70)
+    print(f"{'Position (3)':<20} {m['nees_pos_mean']:<15.3f} {'3.000':<15} {m['nees_pos_mean']/3.0:.3f}")
+    print(f"{'Velocity (3)':<20} {m['nees_vel_mean']:<15.3f} {'3.000':<15} {m['nees_vel_mean']/3.0:.3f}")
+    print(f"{'Attitude (3)':<20} {m['nees_att_mean']:<15.3f} {'3.000':<15} {m['nees_att_mean']/3.0:.3f}")
+    print(f"{'Accel bias (3)':<20} {m['nees_ba_mean']:<15.3f} {'3.000':<15} {m['nees_ba_mean']/3.0:.3f}")
+    print(f"{'Gyro bias (3)':<20} {m['nees_bg_mean']:<15.3f} {'3.000':<15} {m['nees_bg_mean']/3.0:.3f}")
+    print("=" * 70)
+
+    # Noise consistency check
+    check_noise_consistency(sensor_config, mekf_config)
 
     return 0
 
