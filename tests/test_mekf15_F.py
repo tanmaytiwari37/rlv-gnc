@@ -75,6 +75,7 @@ def test_F_matrix_check():
     # Propagate TRUE state using same IMU data (simulating truth)
     # This is the "truth" propagation with the actual IMU measurements
     # that include the true biases
+    # Use trapezoidal integration (2nd order) to match MEKF predict
     r_true_prop = r_true.copy()
     v_true_prop = v_true.copy()
     q_true_prop = q_true.copy()
@@ -82,25 +83,40 @@ def test_F_matrix_check():
     b_g_true_prop = b_g_true.copy()
 
     for i in range(steps):
-        # True bias-corrected measurements
-        a_hat_true = a_meas - b_a_true_prop
-        w_hat_true = w_meas - b_g_true_prop
+        # True bias-corrected measurements at start of step
+        a_hat_true_start = a_meas - b_a_true_prop
+        w_hat_true_start = w_meas - b_g_true_prop
 
-        C_true = quat_to_dcm(q_true_prop)
+        C_true_start = quat_to_dcm(q_true_prop)
 
-        # True dynamics
-        r_true_prop += v_true_prop * dt
-        v_true_prop += (C_true @ a_hat_true + np.array([-9.81, 0.0, 0.0])) * dt
+        # Acceleration at start
+        a_start = C_true_start @ a_hat_true_start + np.array([-9.81, 0.0, 0.0])
 
-        # Quaternion
-        rot_vec = 0.5 * w_hat_true * dt
+        # Quaternion propagation (exact exponential map for constant angular velocity)
+        rot_vec = 0.5 * w_hat_true_start * dt
         theta = np.linalg.norm(rot_vec)
         if theta < 1e-12:
             dq = np.array([1.0, 0.0, 0.0, 0.0])
         else:
             half_theta = 0.5 * theta
             dq = np.array([np.cos(half_theta), *(np.sin(half_theta) / theta * rot_vec)])
-        q_true_prop = quat_normalize(quat_mul(q_true_prop, dq))
+        q_new = quat_normalize(quat_mul(q_true_prop, dq))
+        C_new = quat_to_dcm(q_new)
+
+        # Acceleration at end (biases constant over dt for RW)
+        a_hat_true_end = a_meas - b_a_true_prop
+        a_end = C_new @ a_hat_true_end + np.array([-9.81, 0.0, 0.0])
+
+        # Trapezoidal rule for velocity
+        v_new = v_true_prop + 0.5 * dt * (a_start + a_end)
+
+        # Trapezoidal rule for position
+        r_new = r_true_prop + 0.5 * dt * (v_true_prop + v_new)
+
+        # Update true state
+        r_true_prop = r_new
+        v_true_prop = v_new
+        q_true_prop = q_new
 
     # Propagate NOMINAL state using MEKF predict
     for i in range(steps):

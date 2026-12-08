@@ -56,18 +56,24 @@ class SensorSuite:
         self.rng = Generator(PCG64(seed)) if seed is not None else Generator(PCG64())
 
         # Sensor rates and time steps
-        self.dt_imu = 1.0 / config.imu_rate
+        # ACTUAL IMU runs at plant rate (500 Hz = 0.002s) - use this for everything
+        self.dt_imu = 0.002  # 500 Hz - actual IMU rate
         self.dt_gnss = 1.0 / config.gnss_rate
         self.dt_radar = 1.0 / config.radar_rate
 
-        # Noise standard deviations (per sample)
-        # For continuous-time noise density * sqrt(dt) = discrete noise std
-        self.accel_noise_std = config.accel_noise * np.sqrt(config.imu_rate)
-        self.gyro_noise_std = config.gyro_noise * np.sqrt(config.imu_rate)
+        # Noise standard deviations (per sample) - use ACTUAL IMU dt (plant rate)
+        # sigma_discrete = N / sqrt(dt) for noise densities
+        self.accel_noise_std = config.accel_noise / np.sqrt(self.dt_imu)
+        self.gyro_noise_std = config.gyro_noise / np.sqrt(self.dt_imu)
 
         # Bias random walk: bias_dot = n_bias, so bias_std = bias_rw * sqrt(dt)
         self.accel_bias_rw_std = config.accel_bias_rw * np.sqrt(self.dt_imu)
         self.gyro_bias_rw_std = config.gyro_bias_rw * np.sqrt(self.dt_imu)
+
+        # Print dt_imu and sigmas for verification
+        print(f"[SensorSuite] dt_imu={self.dt_imu:.6f} (500 Hz plant rate)")
+        print(f"[SensorSuite] accel_noise_std={self.accel_noise_std:.6f}, gyro_noise_std={self.gyro_noise_std:.6f}")
+        print(f"[SensorSuite] accel_bias_rw_std={self.accel_bias_rw_std:.6e}, gyro_bias_rw_std={self.gyro_bias_rw_std:.6e}")
 
         # GNSS noise
         self.gnss_pos_noise_std = config.gnss_pos_noise
@@ -117,7 +123,7 @@ class SensorSuite:
         if t + 1e-12 < self._next_imu_t:
             return None
 
-        # Propagate biases (random walk)
+        # Propagate biases (random walk) at IMU rate dt
         self._accel_bias += self.rng.normal(0, self.accel_bias_rw_std, 3)
         self._gyro_bias += self.rng.normal(0, self.gyro_bias_rw_std, 3)
 

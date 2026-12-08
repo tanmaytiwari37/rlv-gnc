@@ -70,13 +70,13 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
     return imu_meas, gnss_meas, radar_meas, true_bias_history
 
 
-def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig) -> tuple:
+def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig, sim_config) -> tuple:
     """Run MEKF15 offline over sensor data."""
     mekf = create_mekf15(sensor_config)
 
-    # Initialize from nominal initial conditions
-    r0 = np.array([1000.0, 0.0, 300.0])
-    v0 = np.array([-50.0, 0.0, -10.0])
+    # Initialize from simulation config initial conditions (match truth_log)
+    r0 = np.array([sim_config.init_altitude, 0.0, sim_config.init_downrange])
+    v0 = np.array(sim_config.init_velocity)
     q0 = np.array([1.0, 0.0, 0.0, 0.0])
 
     state = mekf.initialize(r0, v0, q0)
@@ -97,8 +97,8 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     for imu in imu_meas:
         t = imu.t
 
-        # Predict
-        state = mekf.predict(state, imu.accel, imu.gyro, 1.0 / sensor_config.imu_rate)
+        # Predict - use actual IMU dt (500 Hz = 0.002s)
+        state = mekf.predict(state, imu.accel, imu.gyro, 0.002)
 
         # Update if measurements available
         gnss = gnss_dict.get(t)
@@ -320,10 +320,10 @@ def compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist,
 def check_noise_consistency(sensor_config: SensorConfig, mekf_config: MEKFConfig):
     """Print side-by-side noise comparison."""
     print("\n" + "=" * 70)
-    print("NOISE CONSISTENCY CHECK")
+    print("NOISE CONSISTENCY CHECK (using actual IMU dt = 0.002s = 500 Hz)")
     print("=" * 70)
 
-    dt_imu = 1.0 / sensor_config.imu_rate
+    dt_imu = 0.002  # Actual IMU rate (500 Hz)
     dt_gnss = 1.0 / sensor_config.gnss_rate
     dt_radar = 1.0 / sensor_config.radar_rate
 
@@ -331,17 +331,17 @@ def check_noise_consistency(sensor_config: SensorConfig, mekf_config: MEKFConfig
     print("-" * 110)
 
     # IMU accel noise
-    sigma_a_disc = sensor_config.accel_noise * np.sqrt(sensor_config.imu_rate)
+    sigma_a_disc = sensor_config.accel_noise / np.sqrt(dt_imu)
     sigma_a_cont = mekf_config.sigma_a
-    expected_a_disc = sigma_a_cont * np.sqrt(sensor_config.imu_rate)
+    expected_a_disc = sigma_a_cont / np.sqrt(dt_imu)
     match_a = "✓" if abs(sigma_a_disc - expected_a_disc) < 1e-10 else "✗"
     print(f"{'Accel noise density (m/s^2/√Hz)':<35} {f'{sigma_a_cont:.6f}':<25} {f'{sigma_a_cont:.6f}':<25} {match_a}")
     print(f"{'Accel discrete sigma (m/s^2)':<35} {f'{sigma_a_disc:.6f}':<25} {f'{expected_a_disc:.6f}':<25} {match_a}")
 
     # IMU gyro noise
-    sigma_g_disc = sensor_config.gyro_noise * np.sqrt(sensor_config.imu_rate)
+    sigma_g_disc = sensor_config.gyro_noise / np.sqrt(dt_imu)
     sigma_g_cont = mekf_config.sigma_g
-    expected_g_disc = sigma_g_cont * np.sqrt(sensor_config.imu_rate)
+    expected_g_disc = sigma_g_cont / np.sqrt(dt_imu)
     match_g = "✓" if abs(sigma_g_disc - expected_g_disc) < 1e-10 else "✗"
     print(f"{'Gyro noise density (rad/s/√Hz)':<35} {f'{sigma_g_cont:.6f}':<25} {f'{sigma_g_cont:.6f}':<25} {match_g}")
     print(f"{'Gyro discrete sigma (rad/s)':<35} {f'{sigma_g_disc:.6f}':<25} {f'{expected_g_disc:.6f}':<25} {match_g}")
@@ -402,14 +402,14 @@ def main():
     # 2. Generate sensor data
     print("\n[2/4] Generating sensor measurements...")
     imu_meas, gnss_meas, radar_meas, true_bias_history = generate_sensor_data(truth_log, sensor_config, seed=0)
-    print(f"    IMU: {len(imu_meas)} samples @ {sensor_config.imu_rate} Hz")
+    print(f"    IMU: {len(imu_meas)} samples @ {1.0/0.002:.0f} Hz (actual IMU rate)")
     print(f"    GNSS: {len(gnss_meas)} samples @ {sensor_config.gnss_rate} Hz")
     print(f"    Radar: {len(radar_meas)} samples @ {sensor_config.radar_rate} Hz")
 
     # 3. Run MEKF offline
     print("\n[3/4] Running MEKF15 offline...")
     (t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist) = run_mekf_offline(
-        imu_meas, gnss_meas, radar_meas, sensor_config)
+        imu_meas, gnss_meas, radar_meas, sensor_config, cfg.sim)
     print(f"    MEKF steps: {len(t_hist)}")
 
     # 4. Compute metrics

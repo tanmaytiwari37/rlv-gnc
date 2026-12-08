@@ -199,16 +199,14 @@ class MEKF15:
         a_hat = a_meas - state.b_a
         w_hat = w_meas - state.b_g
 
-        # Nominal propagation
+        # Nominal propagation using 2nd order trapezoidal rule for position/velocity
+        # (matches the 2nd order Phi = I + F*dt + 0.5*(F*dt)^2 used for covariance)
         C_hat = quat_to_dcm(state.q_IB)
 
-        # Position: r_dot = v
-        state.r_I += state.v_I * dt
+        # Acceleration at start of step
+        a_start = C_hat @ a_hat + self.g_I
 
-        # Velocity: v_dot = C_hat @ a_hat + g_I
-        state.v_I += (C_hat @ a_hat + self.g_I) * dt
-
-        # Quaternion: q_dot = 0.5 * q ⊗ [0, w_hat]
+        # Quaternion propagation (exact exponential map for constant angular velocity)
         rot_vec = 0.5 * w_hat * dt
         theta = np.linalg.norm(rot_vec)
         if theta < 1e-12:
@@ -216,9 +214,24 @@ class MEKF15:
         else:
             half_theta = 0.5 * theta
             dq = np.array([np.cos(half_theta), *(np.sin(half_theta) / theta * rot_vec)])
-        state.q_IB = quat_normalize(quat_mul(state.q_IB, dq))
+        q_new = quat_normalize(quat_mul(state.q_IB, dq))
+        C_new = quat_to_dcm(q_new)
 
-        # Build F and G matrices
+        # Acceleration at end of step
+        a_end = C_new @ a_hat + self.g_I
+
+        # Trapezoidal rule for velocity
+        v_new = state.v_I + 0.5 * dt * (a_start + a_end)
+
+        # Trapezoidal rule for position
+        r_new = state.r_I + 0.5 * dt * (state.v_I + v_new)
+
+        # Update nominal state
+        state.r_I = r_new
+        state.v_I = v_new
+        state.q_IB = q_new
+
+        # Build F and G matrices at start of step (for covariance)
         F = self._build_F(C_hat, a_hat, w_hat)
         G = self._build_G(C_hat)
 
