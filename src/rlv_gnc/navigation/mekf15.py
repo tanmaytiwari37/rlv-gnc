@@ -308,12 +308,16 @@ class MEKF15:
 
         S = H @ state.P @ H.T + self.R_radar
         K = state.P @ H.T @ np.linalg.inv(S)
+        # Ensure K is 2D (15, 1) for proper matrix multiplication
+        if K.ndim == 1:
+            K = K.reshape(-1, 1)
 
         dx = (K @ y).flatten()
         state = self._inject(state, dx)
 
         I_KH = np.eye(15) - K @ H
-        state.P = I_KH @ state.P @ I_KH.T + K @ self.R_radar @ K.T
+        # R_radar is scalar, treat as 1x1 for Joseph form
+        state.P = I_KH @ state.P @ I_KH.T + K @ np.array([[self.R_radar]]) @ K.T
         state.P = 0.5 * (state.P + state.P.T)
 
         return state
