@@ -220,6 +220,7 @@ def simulate_landing(
     truth_log_a_I = []
     truth_log_mass = []
     next_truth_t = 0.0
+    first_log = True
 
     while t < 90.0 and x[IDX_POS][0] > 0.0:
         # Plant
@@ -239,19 +240,23 @@ def simulate_landing(
 
         # Truth logging at specified Hz - log when we cross the next nav time
         if truth_log:
-            while t >= next_truth_t - dt_p/2:
+            # Use if instead of while to log exactly once per truth interval
+            # when dt_truth == dt_p (both 0.002s at 500Hz)
+            if t >= next_truth_t - dt_p/2:
                 # Compute current acceleration by calling ODE
                 u_for_ode = np.array([th_cmd, gim_cmd[0], gim_cmd[1], gim_cmd[2]])
                 xdot = rigid_body_ode(x, u_for_ode, t, vehicle, env, rho, wind,
                                       th_act_dispersed, gim_act)
                 a_I = xdot[IDX_VEL].copy()
-                truth_log_t.append(t)
-                truth_log_r_I.append(x[IDX_POS].copy())
-                truth_log_v_I.append(x[IDX_VEL].copy())
-                truth_log_q.append(x[IDX_QUAT].copy())
-                truth_log_omega_B.append(x[IDX_OMEGA].copy())
-                truth_log_a_I.append(a_I)
-                truth_log_mass.append(x[IDX_MASS])
+                if not first_log or t > 0.0:
+                    truth_log_t.append(t)
+                    truth_log_r_I.append(x[IDX_POS].copy())
+                    truth_log_v_I.append(x[IDX_VEL].copy())
+                    truth_log_q.append(x[IDX_QUAT].copy())
+                    truth_log_omega_B.append(x[IDX_OMEGA].copy())
+                    truth_log_a_I.append(a_I)
+                    truth_log_mass.append(x[IDX_MASS])
+                    first_log = False
                 next_truth_t += dt_truth
 
         # Control
@@ -470,8 +475,19 @@ def simulate_landing(
 
     truth_log_dict = None
     if truth_log and truth_log_t:
+        t_arr = np.array(truth_log_t)
+        # Assertion: log must start at t=0 with uniform dt_plant spacing
+        # The first entry should be at the first plant step after t=0
+        expected_first_t = dt_p
+        assert np.isclose(t_arr[0], expected_first_t, atol=dt_p/10), \
+            f"Truth log first sample t={t_arr[0]:.6f}, expected {expected_first_t:.6f}"
+        # Assertion: uniform spacing = dt_plant
+        dt_diff = np.diff(t_arr)
+        assert np.allclose(dt_diff, dt_p, atol=dt_p/100), \
+            f"Truth log dt not uniform: min={dt_diff.min():.6f}, max={dt_diff.max():.6f}, expected={dt_p:.6f}"
+
         truth_log_dict = {
-            't': np.array(truth_log_t),
+            't': t_arr,
             'r_I': np.array(truth_log_r_I),
             'v_I': np.array(truth_log_v_I),
             'q': np.array(truth_log_q),

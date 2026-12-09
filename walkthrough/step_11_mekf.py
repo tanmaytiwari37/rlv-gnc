@@ -71,23 +71,25 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
 
 
 def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig,
-                     truth_log, true_bias_history, seed=0) -> tuple:
+                     truth_log, true_bias_history, seed=0, init_scale=1.0) -> tuple:
     """Run MEKF15 offline over sensor data.
 
     Initializes from TRUTH + error drawn from P0 (standard NEES setup).
+    Uses the corrected timing: for k=1..N-1, predict from t_{k-1} to t_k using
+    IMU sample from START of interval (imu_meas[k-1]), then apply measurements at t_k.
     """
     from rlv_gnc.core.quaternion import quat_mul, quat_normalize
 
     mekf = create_mekf15(sensor_config)
     rng = np.random.default_rng(seed + 1000)
     P0 = np.diag([10.0]*3 + [1.0]*3 + [np.deg2rad(1.0)**2]*3 + [1e-4]*3 + [1e-6]*3)
-    dx0 = rng.multivariate_normal(np.zeros(15), P0)          # dx0 = x_true - x_est
+    dx0 = init_scale * rng.multivariate_normal(np.zeros(15), P0)  # dx0 = x_true - x_est
     r_t, v_t, q_t = truth_log['r_I'][0], truth_log['v_I'][0], truth_log['q'][0]
     _, ba_t, bg_t = true_bias_history[0]
     dq = quat_normalize(np.array([1.0, *(0.5 * dx0[6:9])]))
     dq_conj = np.array([dq[0], -dq[1], -dq[2], -dq[3]])
-    q0 = quat_normalize(quat_mul(q_t, dq_conj))              # so that q_true = q_est ⊗ dq
-    state = mekf.initialize(r_t - dx0[0:3], v_t - dx0[3:6], q0, P0=P0,
+    q0 = quat_normalize(quat_mul(q_t, dq_conj))  # so that q_true = q_est ⊗ dq
+    state = mekf.initialize(r_t - dx0[0:3], v_t - dx0[3:6], q0, P0=P0.copy(),
                             b_a=ba_t - dx0[9:12], b_g=bg_t - dx0[12:15])
 
     # Organize measurements by time
@@ -103,13 +105,14 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     b_g_est = []
     P_hist = []
 
-    for imu in imu_meas[1:]:  # filter starts at truth_log t[0] == imu_meas[0]
-        t = imu.t
+    # Loop from k=1 to N-1 (matching check_filter_model.py run_filter)
+    for k in range(1, len(imu_meas)):
+        dt = imu_meas[k].t - imu_meas[k-1].t
+        # Predict using IMU sample from START of interval
+        state = mekf.predict(state, imu_meas[k-1].accel, imu_meas[k-1].gyro, dt)
+        t = imu_meas[k].t
 
-        # Predict - use actual IMU dt (500 Hz = 0.002s)
-        state = mekf.predict(state, imu.accel, imu.gyro, 0.002)
-
-        # Update if measurements available
+        # Update if measurements available at t_k
         gnss = gnss_dict.get(t)
         radar = radar_dict.get(t)
 
@@ -120,7 +123,7 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
         if radar:
             state = mekf.update_radar(state, radar.altitude)
 
-        # Log
+        # Log at t_k
         t_hist.append(t)
         r_est.append(state.r_I.copy())
         v_est.append(state.v_I.copy())
@@ -388,6 +391,12 @@ def check_noise_consistency(sensor_config: SensorConfig, mekf_config: MEKFConfig
     print("=" * 70)
 
 
+def show(tag, m):
+    print(f"  {tag}: NEES {m['nees_mean']:6.1f} | pos {m['nees_pos_mean']:5.2f}  vel {m['nees_vel_mean']:5.2f}"
+          f"  att {m['nees_att_mean']:5.2f}  ba {m['nees_ba_mean']:5.2f}  bg {m['nees_bg_mean']:5.2f}"
+          f" | tilt rms {m['tilt_rms']:.3f} vs 1sig {m['mean_tilt_sigma']:.3f} deg")
+
+
 def main():
     # Load config
     cfg = load_config()
@@ -395,11 +404,11 @@ def main():
     mekf_config = MEKFConfig.from_sensor_config(sensor_config)
 
     print("=" * 70)
-    print("Step 11: MEKF15 Offline Validation (seed=0)")
+    print("Step 11: MEKF15 Offline Validation (10 seeds)")
     print("=" * 70)
 
     # 1. Run simulation with truth logging at 500 Hz
-    print("\n[1/4] Running simulate_landing(truth_log=True, truth_log_hz=500, seed=0)...")
+    print("\n[1/5] Running simulate_landing(truth_log=True, truth_log_hz=500, seed=0)...")
     result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
 
     if result.truth_log is None:
@@ -408,26 +417,56 @@ def main():
 
     truth_log = result.truth_log
     print(f"    Simulation complete: t_final={result.contact_time:.1f}s, passed={result.passed}")
-    print(f"    Truth log: {len(truth_log['t'])} samples at ~{1.0/np.mean(np.diff(truth_log['t'][:10])):.0f} Hz")
+    # Fix: use full log for rate calculation
+    t_full = truth_log['t']
+    print(f"    Truth log: {len(t_full)} samples at {len(t_full) / (t_full[-1] - t_full[0]):.1f} Hz")
 
-    # 2. Generate sensor data
-    print("\n[2/4] Generating sensor measurements...")
-    imu_meas, gnss_meas, radar_meas, true_bias_history = generate_sensor_data(truth_log, sensor_config, seed=0)
-    print(f"    IMU: {len(imu_meas)} samples @ {1.0/0.002:.0f} Hz (actual IMU rate)")
-    print(f"    GNSS: {len(gnss_meas)} samples @ {sensor_config.gnss_rate} Hz")
-    print(f"    Radar: {len(radar_meas)} samples @ {sensor_config.radar_rate} Hz")
+    # 2. Generate sensor data for each seed and run MEKF
+    print("\n[2/5] Running 10 seeds (sensor seed s, init seed s+1000)...")
+    all_metrics = []
+    for s in range(10):
+        imu_meas, gnss_meas, radar_meas, true_bias_history = generate_sensor_data(truth_log, sensor_config, seed=s)
+        (t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist) = run_mekf_offline(
+            imu_meas, gnss_meas, radar_meas, sensor_config, truth_log, true_bias_history, seed=s)
+        m = compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config, true_bias_history)
+        all_metrics.append(m)
+        show(f"seed {s}", m)
 
-    # 3. Run MEKF offline
-    print("\n[3/4] Running MEKF15 offline...")
-    (t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist) = run_mekf_offline(
-        imu_meas, gnss_meas, radar_meas, sensor_config, truth_log, true_bias_history, seed=0)
-    print(f"    MEKF steps: {len(t_hist)}")
+    # 3. Aggregate NEES across seeds
+    print("\n[3/5] Aggregating NEES over 10 seeds...")
+    M = len(all_metrics)
+    # For chi2 band with M runs, dof = M * 15
+    chi2_low_M = chi2.ppf(0.025, M * 15) / M
+    chi2_high_M = chi2.ppf(0.975, M * 15) / M
 
-    # 4. Compute metrics
-    print("\n[4/4] Computing metrics (t >= 5.0 s)...")
-    m = compute_metrics(t_hist, r_est, v_est, q_est, b_a_est, b_g_est, P_hist, truth_log, sensor_config, true_bias_history)
+    nees_means = [m['nees_mean'] for m in all_metrics]
+    nees_avg = np.mean(nees_means)
+    print(f"    NEES per seed: {[f'{n:.1f}' for n in nees_means]}")
+    print(f"    NEES mean over {M} seeds: {nees_avg:.2f} (expected 15)")
+    print(f"    M*15 dof chi2 band [{chi2_low_M:.2f}, {chi2_high_M:.2f}]")
 
-    # Print results tables
+    # Per-block averages
+    block_names = ['pos', 'vel', 'att', 'ba', 'bg']
+    block_keys = ['nees_pos_mean', 'nees_vel_mean', 'nees_att_mean', 'nees_ba_mean', 'nees_bg_mean']
+    block_pass = True
+    print("\n    Per-block NEES averages (expected 3):")
+    for name, key in zip(block_names, block_keys):
+        block_vals = [m[key] for m in all_metrics]
+        block_avg = np.mean(block_vals)
+        ratio = block_avg / 3.0
+        status = "PASS" if 0.7 <= ratio <= 1.3 else "FAIL"
+        if status == "FAIL":
+            block_pass = False
+        print(f"      {name:4s}: mean={block_avg:.3f}, ratio={ratio:.3f} [{status}]")
+
+    # Overall NEES pass
+    nees_pass = chi2_low_M <= nees_avg <= chi2_high_M
+    print(f"\n    Overall NEES: {'PASS' if nees_pass else 'FAIL'} ({nees_avg:.2f} in [{chi2_low_M:.2f}, {chi2_high_M:.2f}])")
+    print(f"    All blocks: {'PASS' if block_pass else 'FAIL'}")
+
+    # 4. Print single-seed detailed tables (seed 0)
+    print("\n[4/5] Detailed metrics for seed 0:")
+    m = all_metrics[0]
     print("\n" + "=" * 70)
     print("RMS ERRORS (t >= 5.0 s)")
     print("=" * 70)
@@ -468,10 +507,20 @@ def main():
     print(f"{'Gyro bias (3)':<20} {m['nees_bg_mean']:<15.3f} {'3.000':<15} {m['nees_bg_mean']/3.0:.3f}")
     print("=" * 70)
 
-    # Noise consistency check
+    # 5. Noise consistency check
+    print("\n[5/5] Noise consistency check:")
     check_noise_consistency(sensor_config, mekf_config)
 
-    return 0
+    # Final summary
+    print("\n" + "=" * 70)
+    print("SUMMARY")
+    print("=" * 70)
+    if nees_pass and block_pass:
+        print("RESULT: PASS - MEKF is consistent")
+        return 0
+    else:
+        print("RESULT: FAIL - MEKF inconsistency detected")
+        return 1
 
 
 if __name__ == "__main__":
