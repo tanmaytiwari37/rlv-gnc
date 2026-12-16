@@ -62,8 +62,8 @@ def run_seed(seed: int, cfg=None, thrust_drop=None) -> dict:
     r0_nom = np.array([cfg.sim.init_altitude, 0.0, cfg.sim.init_downrange])
     v0_nom = np.array(cfg.sim.init_velocity)
     m0_nom = cfg.vehicle.mass_wet
-    r_tgt = np.zeros(3)
-    v_tgt = np.zeros(3)
+    r_tgt = np.array([10.0, 0.0, 0.0])
+    v_tgt = np.array([-0.75, 0.0, 0.0])
     t_go = 42.0
 
     lcvx = LCvX3DOF(lcvx_cfg, cfg.vehicle, cfg.environment, cfg.guidance)

@@ -44,6 +44,8 @@ class SimulationResult:
     # Nav estimation log (when nav="mekf"): t, r_true, v_true, q_true, r_est, v_est, q_est,
     # b_a_est, b_g_est, P_diag at control rate (50 Hz)
     nav_log: Optional[Dict[str, Any]] = None
+    # MEKF position error at touchdown (m) - norm of r_true - r_est at final time
+    nav_pos_err: float = 0.0
 
 
 def simulate_landing(
@@ -665,13 +667,18 @@ def simulate_landing(
 
     # Nav estimation log (when nav="mekf")
     nav_log_dict = None
+    nav_pos_err = 0.0
     if nav == "mekf" and nav_log_t:
+        r_true_arr = np.array(nav_log_r_true)
+        r_est_arr = np.array(nav_log_r_est)
+        # Position error at final time (touchdown)
+        nav_pos_err = float(np.linalg.norm(r_true_arr[-1] - r_est_arr[-1]))
         nav_log_dict = {
             't': np.array(nav_log_t),
-            'r_true': np.array(nav_log_r_true),
+            'r_true': r_true_arr,
             'v_true': np.array(nav_log_v_true),
             'q_true': np.array(nav_log_q_true),
-            'r_est': np.array(nav_log_r_est),
+            'r_est': r_est_arr,
             'v_est': np.array(nav_log_v_est),
             'q_est': np.array(nav_log_q_est),
             'b_a_est': np.array(nav_log_b_a_est),
@@ -693,7 +700,8 @@ def simulate_landing(
         lcvx_fuel=lcvx_res.get("fuel_used", 0.0),
         detailed_log=detailed_log if log_detail else None,
         truth_log=truth_log_dict,
-        nav_log=nav_log_dict
+        nav_log=nav_log_dict,
+        nav_pos_err=nav_pos_err
     )
 
 

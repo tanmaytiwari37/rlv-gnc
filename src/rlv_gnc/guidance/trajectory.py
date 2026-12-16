@@ -160,6 +160,35 @@ class Trajectory:
             # omega_des = 0 (pure rate damping in controller)
             omega_des_d[:, i] = np.array([0., 0., 0.])
 
+        # Append the final LCvX node (the gate) to the trajectory
+        # This ensures interpolate(t >= t_f) returns the gate state
+        t_final = time_nodes[-1]
+        pos_final = position[:, -1].reshape(3, 1)
+        vel_final = velocity[:, -1].reshape(3, 1)
+        mass_final = np.array([mass[-1]])
+
+        # Final thrust acceleration from last interval
+        u_final = u_nodes[:, -1].reshape(3, 1)
+        u_mag_final = np.linalg.norm(u_final)
+        if u_mag_final > 1e-6:
+            th_dir_final = u_final / u_mag_final
+        else:
+            th_dir_final = np.array([[1.], [0.], [0.]])
+        thrust_mag_final = np.array([u_mag_final * mass[-1]])
+        q_ref_final = quat_between_vectors(np.array([1., 0., 0.]), th_dir_final.ravel()).reshape(4, 1)
+        omega_final = np.zeros((3, 1))
+        gimbal_final = np.zeros((3, 1))
+
+        # Concatenate final node
+        t_dense = np.append(t_dense, t_final)
+        pos_d = np.hstack([pos_d, pos_final])
+        vel_d = np.hstack([vel_d, vel_final])
+        mass_d = np.hstack([mass_d, mass_final])
+        thrust_mag_d = np.hstack([thrust_mag_d, thrust_mag_final])
+        q_ref_d = np.hstack([q_ref_d, q_ref_final])
+        omega_des_d = np.hstack([omega_des_d, omega_final])
+        gimbal_des_d = np.hstack([gimbal_des_d, gimbal_final])
+
         return cls(t_dense, pos_d, vel_d, q_ref_d, omega_des_d, thrust_mag_d, gimbal_des_d, mass_d)
 
     def interpolate(self, t: float) -> TrajectoryPoint:

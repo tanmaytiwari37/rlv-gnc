@@ -226,12 +226,42 @@ class CascadeController:
             q_ref = np.array([1.0, 0.0, 0.0, 0.0])  # Upright
             omega_ref = np.array([0.0, 0.0, 0.0])
 
-            # --- Horizontal: outer-loop PID (position + velocity + integral) ---
-            r_err_lat = nav_state[IDX_POS][1:3] - r_ref[1:3]  # crossrange, downrange
+            v_up = nav_state[IDX_VEL][0]
+            v_err_vert = self.v_td - v_up
+            r_err_lat = nav_state[IDX_POS][1:3] - r_ref[1:3]
             v_err_lat = nav_state[IDX_VEL][1:3] - v_ref[1:3]
 
-            # Update horizontal integral (anti-windup handled below per-axis)
-            self.integral_pos_err[1:3] += r_err_lat * self.dt
+            min_accel = self.vehicle.thrust_min / mass_curr
+            max_accel = self.vehicle.thrust_max / mass_curr
+
+            # --- Anti-windup detection for terminal mode ---
+            # Compute desired accel WITH current integral to check for saturation
+            thrust_accel_vert_cur = 9.81 + self.k_v * v_err_vert + self.k_iv * self.integral_pos_err[0]
+            thrust_accel_vert_cur = max(thrust_accel_vert_cur, 0.0)
+            a_corr_lat_cur = (-self.Kp_outer * r_err_lat
+                              - self.Kv_outer * v_err_lat
+                              - self.Ki_outer * self.integral_pos_err[1:3])
+            thrust_accel_des_I_cur = np.array([thrust_accel_vert_cur, a_corr_lat_cur[0], a_corr_lat_cur[1]])
+
+            accel_mag_cur = np.linalg.norm(thrust_accel_des_I_cur)
+            thrust_clipped = (accel_mag_cur > max_accel + 1e-6) or (accel_mag_cur < min_accel - 1e-6)
+
+            # Check if q_des tilt clamp would be active with current integral
+            if accel_mag_cur > 1e-3:
+                thrust_dir_des_I_cur = thrust_accel_des_I_cur / accel_mag_cur
+            else:
+                thrust_dir_des_I_cur = np.array([1.0, 0.0, 0.0])
+            q_des_cur = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I_cur)
+            C_des_cur = quat_to_dcm(q_des_cur)
+            x_body_I_cur = C_des_cur[:, 0]
+            cos_tilt_cur = np.clip(x_body_I_cur[0], -1.0, 1.0)
+            tilt_cur = np.arccos(cos_tilt_cur)
+            tilt_clamped = tilt_cur > self.max_tilt_rad
+
+            # --- Horizontal: outer-loop PID (position + velocity + integral) ---
+            # Anti-windup: don't integrate if thrust clipped OR q_des tilt clamp active
+            if not (thrust_clipped or tilt_clamped):
+                self.integral_pos_err[1:3] += r_err_lat * self.dt
 
             # Lateral acceleration correction from PID
             a_corr_lat = (-self.Kp_outer * r_err_lat
@@ -239,14 +269,9 @@ class CascadeController:
                           - self.Ki_outer * self.integral_pos_err[1:3])
 
             # --- Vertical: PI on velocity error ---
-            v_up = nav_state[IDX_VEL][0]
-            v_err_vert = self.v_td - v_up  # v_td is negative (down), v_up positive (up)
-
-            # Thrust acceleration needed for vertical control: PI on velocity error
-            # thrust_accel = g + k_v * v_err_vert + k_iv * ∫v_err_vert
-            # We integrate v_err_vert in vertical integral
-            # Note: integral_pos_err[0] will store vertical velocity integral
-            self.integral_pos_err[0] += v_err_vert * self.dt
+            # Anti-windup: don't integrate vertical if thrust clipped OR q_des tilt clamp active
+            if not (thrust_clipped or tilt_clamped):
+                self.integral_pos_err[0] += v_err_vert * self.dt
             thrust_accel_vert = 9.81 + self.k_v * v_err_vert + self.k_iv * self.integral_pos_err[0]
             thrust_accel_vert = max(thrust_accel_vert, 0.0)
 
@@ -255,17 +280,35 @@ class CascadeController:
             thrust_accel_des_I = np.array([thrust_accel_vert, a_corr_lat[0], a_corr_lat[1]])
 
             # Limit thrust acceleration magnitude
-            min_accel = self.vehicle.thrust_min / mass_curr
-            max_accel = self.vehicle.thrust_max / mass_curr
             accel_mag = np.linalg.norm(thrust_accel_des_I)
             if accel_mag > max_accel:
                 thrust_accel_des_I = thrust_accel_des_I * (max_accel / accel_mag)
             elif accel_mag < min_accel:
                 thrust_accel_des_I = thrust_accel_des_I * (min_accel / (accel_mag + 1e-12))
 
+            # Clamp integral term contribution per axis: |Ki * ∫e_r| <= 1.0 m/s^2
+            integral_contribution = self.Ki_outer * self.integral_pos_err
+            for i in range(3):
+                if abs(integral_contribution[i]) > self.integral_clamp:
+                    self.integral_pos_err[i] = np.sign(integral_contribution[i]) * self.integral_clamp / self.Ki_outer
+
             # Desired attitude: align body x-axis with thrust direction
             thrust_dir_des_I = thrust_accel_des_I / (np.linalg.norm(thrust_accel_des_I) + 1e-12)
             q_des = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I)
+
+            # Clamp q_des tilt to guidance max_tilt_deg (same as normal mode)
+            C_des = quat_to_dcm(q_des)
+            x_body_I = C_des[:, 0]  # Body x-axis in inertial frame
+            cos_tilt = np.clip(x_body_I[0], -1.0, 1.0)  # cos(tilt) = body-x dot up
+            tilt = np.arccos(cos_tilt)
+            if tilt > self.max_tilt_rad:
+                # Scale down the lateral components of thrust direction
+                scale = np.sin(self.max_tilt_rad) / np.sin(tilt)
+                thrust_dir_des_I[1:] *= scale
+                thrust_dir_des_I[0] = np.cos(self.max_tilt_rad)
+                thrust_dir_des_I = thrust_dir_des_I / np.linalg.norm(thrust_dir_des_I)
+                q_des = quat_between_vectors(np.array([1.0, 0.0, 0.0]), thrust_dir_des_I)
+
             self.last_q_des = q_des.copy()
 
             # Desired angular rate: zero (upright)

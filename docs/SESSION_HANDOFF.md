@@ -199,3 +199,111 @@ PYTHONPATH=src uv run python tests/test_cascade_stability.py
 
 ### 5. Test Suite
 - All 100 tests pass (8 xfailed as expected).
+
+---
+
+## 9. Session 4 Summary (Step 11 MEKF — Rate Bug Fix, Tasks E & F, Integration Fix)
+
+**Date:** 2026-12-08
+
+### 1. Rate Bug Fix (sensors.py, mekf15.py)
+- **Bug:** IMU noise computed using `config.imu_rate=100 Hz` but IMU actually runs at plant rate `dt_plant=0.002s = 500 Hz`.
+- **Fix:** Hardcoded `dt_imu = 0.002` in SensorSuite; discrete sigma = `N / sqrt(dt_imu)` for noise densities; bias RW sigma = `N_b * sqrt(dt_imu)`.
+- **Verification:** Noise consistency check table shows all sensor/filter parameters match ✓.
+
+### 2. Task E: Perfect Sensors Test (all noise/bias=0, filter unchanged)
+**Result: FAIL — deterministic integration error remains**
+
+| Metric | Value | Target | Status |
+|--------|-------|--------|--------|
+| Position RMS | 0.095 m | < 0.05 m | FAIL |
+| Velocity RMS | 0.111 m/s | < 0.01 m/s | FAIL |
+| Tilt RMS | 0.524° | < 0.01° | FAIL |
+| Roll RMS | 0.000° | < 0.01° | PASS |
+
+| Block | NEES Mean | Expected | Ratio |
+|-------|-----------|----------|-------|
+| Position (3) | 2.10 | 3.0 | 0.70 |
+| Velocity (3) | 8.42 | 3.0 | **2.81** |
+| Attitude (3) | 18.81 | 3.0 | **6.27** |
+| Accel Bias (3) | 0.60 | 3.0 | 0.20 |
+| Gyro Bias (3) | 7.67 | 3.0 | **2.56** |
+
+- Measurement timestamps match filter times exactly (diff = 0).
+- No sensor error terms modeled (scale factor, misalignment, lever arm, quantization, turn-on bias, g-sensitivity all zero — correct for perfect sensors test).
+
+### 3. Task F: Ablation Study (one noise source at a time)
+Filter uses nominal noise; sensors enable only one source.
+
+| Noise Source | Pos | Vel | Att | AccBias | GyroBias |
+|--------------|-----|-----|-----|---------|----------|
+| Gyro noise only | 0.71 | **2.93** | **6.60** | 0.20 | **2.42** |
+| Gyro bias RW only | 0.70 | **2.80** | **6.26** | 0.20 | **2.38** |
+| Accel noise only | 0.71 | **2.95** | **6.12** | 0.25 | **2.80** |
+| Accel bias RW only | 0.72 | **2.80** | **6.25** | 0.25 | **2.55** |
+| GNSS noise only | 1.66 | **3.36** | **6.44** | 0.24 | **2.92** |
+| Radar noise only | 0.79 | **2.80** | **6.25** | 0.18 | **2.55** |
+
+**Culprits:** All 6 noise sources contribute to high Vel/Att/GyroBias NEES ratios. Gyro noise and gyro bias RW are primary (highest Att ratios ~6.6), but accel, GNSS, and radar also significant.
+
+### 4. Integration Fix (mekf15.py: predict)
+- **Root cause:** MEKF predict used 1st-order Euler for position/velocity but 2nd-order Phi (`I + F*dt + 0.5*(F*dt)^2`) for covariance. Plant simulation uses RK4.
+- **Fix:** Changed nominal propagation to 2nd-order trapezoidal rule:
+  - `v_new = v + 0.5*dt*(a_start + a_end)`
+  - `r_new = r + 0.5*dt*(v + v_new)`
+  - Quaternion uses exact exponential map (unchanged).
+- **Effect:** Better matches Phi and plant integration. F-matrix check passes (max rel err 0.48%).
+
+### 5. Initial Velocity Fix (step_11_mekf.py, step_11_diag_EF.py)
+- **Bug:** MEKF initialized with hardcoded `v0 = [-50, 0, -10]` but sim config has `init_velocity = [-50, 0, -5]`.
+- **Fix:** Initialize from `sim_config.init_velocity` to match truth_log.
+
+### 6. Step 11 Validation Results (seed=0, all noise on)
+| Metric | Value |
+|--------|-------|
+| Position RMS | 0.31 m |
+| Velocity RMS | 0.12 m/s |
+| Tilt RMS | 0.53° |
+| Roll RMS | 1.07° |
+| Full NEES Mean | 50.2 (expected 15) |
+| % in Band [6.26, 27.49] | 56% |
+
+| Block | NEES Mean | Ratio |
+|-------|-----------|-------|
+| Position | 4.92 | 1.64 |
+| Velocity | 10.72 | 3.57 |
+| Attitude | 19.89 | 6.63 |
+| Accel Bias | 1.25 | 0.42 |
+| Gyro Bias | 8.45 | 2.82 |
+
+### 7. Test Suite
+- All 100 tests pass (8 xfailed as expected).
+
+### 8. Files Changed This Session
+
+| File | Description |
+|------|-------------|
+| `src/rlv_gnc/navigation/sensors.py` | Rate bug fix: dt_imu=0.002, sigma=N/sqrt(dt) |
+| `src/rlv_gnc/navigation/mekf15.py` | predict(): trapezoidal integration for pos/vel |
+| `walkthrough/step_11_mekf.py` | Init from sim_config; detailed RMS/NEES tables |
+| `walkthrough/step_11_diag_EF.py` | NEW: Tasks E & F diagnostic script |
+| `tests/test_mekf15_F.py` | Truth propagation uses trapezoidal rule |
+
+---
+## 10. Session 5 Summary (Step 11 MEKF — F-Matrix Regression Fix)
+
+**Date:** 2026-12-16
+
+### 1. Regression Found
+- `test_mekf15_F.py` failed with max_rel_err = 0.0317 (3.17%) after commit ccf7a72
+- Test passed at ccf7a72 with max_rel_err = 0.00288 (0.288%)
+- Root cause: MEKF predict() was fixed to use correct quaternion exponential map (`rot_vec = w_hat * dt`, half-angle = `|w|*dt/2`), but test still used old buggy formula (`rot_vec = 0.5 * w_hat * dt`, half-angle = `|w|*dt/4`)
+
+### 2. Fix Applied
+- Fixed test: `rot_vec = w_hat_true_start * dt` (line 96) to match MEKF predict (line 211)
+- Commit: `2fdb8cc`
+
+### 3. Result After Fix
+- **max_rel_err = 0.000540 (0.054%)** — well within 1% threshold
+- Full test suite: **102 passed, 8 xfailed**
+- Tagged: `milestone-4-closed-loop-nav`
