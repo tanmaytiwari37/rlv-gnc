@@ -145,23 +145,25 @@ class TestMEKF:
         # Altitude estimate should be pulled towards measurement
         assert abs(mekf.state.pos[0] - 1020.0) < abs(initial_alt - 1020.0)
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 7", strict=False)
     def test_get_state(self, mekf):
-        """Test getting 13-state for guidance/control."""
+        """Test getting 14-state for guidance/control (current API includes mass)."""
         mekf.initialize(
             np.array([1000.0, 0.0, -1000.0]),
             np.array([-50.0, 0.0, 0.0]),
-            np.array([1.0, 0.0, 0.0, 0.0])
+            np.array([1.0, 0.0, 0.0, 0.0]),
+            mass=20000.0
         )
 
-        state_13 = mekf.get_state()
+        state_14 = mekf.get_state()
 
-        assert state_13.shape == (13,)
-        np.testing.assert_allclose(state_13[0:3], mekf.state.pos)
-        np.testing.assert_allclose(state_13[3:6], mekf.state.vel)
-        np.testing.assert_allclose(state_13[6:10], mekf.state.quat)
+        assert state_14.shape == (14,)
+        np.testing.assert_allclose(state_14[0:3], mekf.state.pos)
+        np.testing.assert_allclose(state_14[3:6], mekf.state.vel)
+        np.testing.assert_allclose(state_14[6:10], mekf.state.quat)
         # omega is zeros (placeholder)
-        assert np.allclose(state_13[10:13], 0.0)
+        assert np.allclose(state_14[10:13], 0.0)
+        # mass at index 13
+        assert state_14[13] == 20000.0
 
     def test_covariance_symmetry(self, mekf):
         """Test covariance remains symmetric after updates."""

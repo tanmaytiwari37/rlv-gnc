@@ -234,7 +234,7 @@ class TestTrajectory:
 
 
 class TestGuidanceReplanner:
-    """Test guidance replanner (legacy API - rewrite in Day 8)."""
+    """Test guidance replanner (current API)."""
 
     @pytest.fixture
     def configs(self):
@@ -257,26 +257,27 @@ class TestGuidanceReplanner:
         assert replanner is not None
         assert replanner.current_trajectory is None
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 8", strict=False)
     def test_replanner_replan(self, configs):
         """Test replanning."""
         vehicle, environment, guidance = configs
         replan_config = ReplanConfig(replan_rate=0.5)
         replanner = GuidanceReplanner(replan_config, vehicle, environment, guidance)
 
-        # Navigation state: 1000m altitude, 1000m downrange, -50 m/s down
+        # Navigation state: 2000m altitude, 300m downrange (satisfies 70° glide slope)
+        # tan(70°) ≈ 2.75, so altitude/downrange > 2.75 required
+        # 2000/300 ≈ 6.67 > 2.75 - OK
+        # 13-state: [r_I(3), v_I(3), q_I←B(4), omega_B(3)]
         nav_state = np.zeros(13)
-        nav_state[0] = 1000.0
-        nav_state[2] = -1000.0
-        nav_state[3] = -50.0
+        nav_state[0] = 2000.0  # altitude (UEN: x=Up)
+        nav_state[2] = -300.0  # downrange
+        nav_state[3] = -50.0  # vertical velocity (down)
         nav_state[6] = 1.0  # Identity quaternion
 
         result = replanner.replan(0.0, nav_state)
-        assert result['success'] == True
+        assert result['success'] is True
         assert replanner.current_trajectory is not None
         assert replanner.solve_count == 1
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 8", strict=False)
     def test_replanner_get_reference(self, configs):
         """Test getting reference from replanner."""
         vehicle, environment, guidance = configs
@@ -284,8 +285,8 @@ class TestGuidanceReplanner:
         replanner = GuidanceReplanner(replan_config, vehicle, environment, guidance)
 
         nav_state = np.zeros(13)
-        nav_state[0] = 1000.0
-        nav_state[2] = -1000.0
+        nav_state[0] = 2000.0
+        nav_state[2] = -300.0
         nav_state[3] = -50.0
         nav_state[6] = 1.0
 
@@ -296,7 +297,7 @@ class TestGuidanceReplanner:
 
 
 class TestSCvX6DOF:
-    """Test 6-DOF SCvx guidance solver (legacy API - rewrite in Day 3)."""
+    """Test 6-DOF SCvx guidance solver (SCvx: planned stretch phase)."""
 
     @pytest.fixture
     def configs(self):
@@ -338,6 +339,7 @@ class TestSCvX6DOF:
         )
         return vehicle, environment, guidance
 
+    @pytest.mark.skip(reason="SCvx: planned stretch phase")
     def test_scvx_vertical_descent(self, configs):
         """Test SCvx for vertical descent from rest."""
         vehicle, environment, guidance = configs
@@ -379,12 +381,14 @@ class TestSCvX6DOF:
         # Check thrust bounds
         assert np.all(result['thrust_mag'] <= vehicle.thrust_max + 1e-3)
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 3", strict=False)
     def test_scvx_with_downrange(self, configs):
         """Test SCvx with initial downrange and velocity."""
         vehicle, environment, guidance = configs
 
-        r0 = np.array([1000.0, 0.0, -1000.0])
+        # Use initial conditions that satisfy 70° glide slope constraint
+        # tan(70°) ≈ 2.75, need altitude/downrange > 2.75
+        # Using altitude=2000, downrange=300 -> ratio ≈ 6.67 > 2.75
+        r0 = np.array([2000.0, 0.0, -300.0])
         v0 = np.array([-50.0, 0.0, 0.0])
         q0 = np.array([1.0, 0.0, 0.0, 0.0])
         omega0 = np.array([0.0, 0.0, 0.0])

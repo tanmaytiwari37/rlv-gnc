@@ -11,11 +11,11 @@ from rlv_gnc.control.tv_lqr import (
     solve_riccati_backward,
     compute_tvlqr_gains,
 )
-from rlv_gnc.guidance.trajectory import Trajectory
+from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
 
 
 class TestTVLQR:
-    """Tests for TV-LQR controller (legacy API - marked xfail)."""
+    """Tests for TV-LQR controller (current API)."""
 
     @pytest.fixture
     def vehicle_config(self):
@@ -37,30 +37,29 @@ class TestTVLQR:
     def tvlqr(self, tvlqr_config, vehicle_config, control_config, sim_config):
         return TVLQR(tvlqr_config, vehicle_config, control_config, sim_config)
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 6", strict=False)
     def test_tvlqr_creation(self, tvlqr):
-        """Test TV-LQR creation."""
-        assert tvlqr.nx == 13  # 13 state (but uses 12 for linearization)
-        assert tvlqr.nu == 4
-        # Q is 12x12 because we use MRP representation (3 for attitude instead of 4)
-        assert tvlqr.Q.shape == (12, 12)
-        assert tvlqr.R.shape == (4, 4)
+        """Test TV-LQR creation with current API (6-state outer loop)."""
+        # Current API: nx=6 (pos+vel), nu=3 (thrust accel in inertial frame)
+        assert tvlqr.nx == 6
+        assert tvlqr.nu == 3
+        # Q is 6x6 (position 3 + velocity 3)
+        assert tvlqr.Q.shape == (6, 6)
+        # R is 3x3 (thrust + thrust_vec y,z)
+        assert tvlqr.R.shape == (3, 3)
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 6", strict=False)
     def test_cost_matrices(self, tvlqr, tvlqr_config):
-        """Test cost matrix construction."""
-        # Q should be diagonal with correct values
+        """Test cost matrix construction for current API."""
+        # Q should be diagonal with correct values (pos 3, vel 3)
         expected_Q = np.diag([
             tvlqr_config.Q_pos, tvlqr_config.Q_pos, tvlqr_config.Q_pos,
             tvlqr_config.Q_vel, tvlqr_config.Q_vel, tvlqr_config.Q_vel,
-            tvlqr_config.Q_att, tvlqr_config.Q_att, tvlqr_config.Q_att,
-            tvlqr_config.Q_omega, tvlqr_config.Q_omega, tvlqr_config.Q_omega,
         ])
-        np.testing.assert_allclose(tvlqr.Q[:12, :12], expected_Q)
+        np.testing.assert_allclose(tvlqr.Q, expected_Q)
 
+        # R should be diagonal: [R_thrust, R_thrust_vec, R_thrust_vec]
         expected_R = np.diag([
             tvlqr_config.R_thrust,
-            tvlqr_config.R_gimbal, tvlqr_config.R_gimbal, tvlqr_config.R_gimbal,
+            tvlqr_config.R_thrust_vec, tvlqr_config.R_thrust_vec,
         ])
         np.testing.assert_allclose(tvlqr.R, expected_R)
 
@@ -99,11 +98,8 @@ class TestTVLQR:
             # K should be positive (control is u = -K x)
             assert K[0, 0] > 0
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 6", strict=False)
-    def test_linearize_dynamics(self, tvlqr):
-        """Test dynamics linearization around a reference point."""
-        from rlv_gnc.guidance.trajectory import TrajectoryPoint
-
+    def test_linearize_outer_dynamics(self, tvlqr):
+        """Test outer loop dynamics linearization around a reference point."""
         # Create a reference point
         ref_point = TrajectoryPoint(
             t=0.0,
@@ -116,14 +112,17 @@ class TestTVLQR:
             mass=20000.0,
         )
 
-        A, B = tvlqr.linearize_dynamics(ref_point, tvlqr.vehicle)
+        Ad, Bd = tvlqr.linearize_outer_dynamics(ref_point, tvlqr.vehicle)
 
-        assert A.shape == (12, 12)
-        assert B.shape == (12, 4)
+        # Outer loop: 6 states (pos+vel), 3 controls (thrust accel)
+        assert Ad.shape == (6, 6)
+        assert Bd.shape == (6, 3)
 
-        # Check A matrix structure
-        # Position derivatives should depend on velocity
-        np.testing.assert_allclose(A[0:3, 3:6], tvlqr.dt * np.eye(3), atol=1e-6)
+        # Check A matrix structure: position derivatives depend on velocity
+        # Ad = I + dt * A_cont, where A_cont[0:3, 3:6] = I
+        np.testing.assert_allclose(Ad[0:3, 3:6], tvlqr.dt * np.eye(3), atol=1e-6)
+        # Velocity derivatives don't depend on position in simple model
+        np.testing.assert_allclose(Ad[3:6, 0:3], np.zeros((3, 3)), atol=1e-6)
 
 
 class TestTrajectory:
@@ -165,9 +164,8 @@ class TestTrajectory:
         assert point.t == 10.0
         assert point.mass == 17500.0
 
-    @pytest.mark.xfail(reason="legacy API - rewrite in Day 6", strict=False)
     def test_compute_gains(self, vehicle_config, control_config, sim_config):
-        """Test computing TV-LQR gains for a trajectory."""
+        """Test computing TV-LQR gains for a trajectory (current API)."""
         from rlv_gnc.control.tv_lqr import TVLQRConfig, compute_tvlqr_gains
 
         # Create a simple vertical descent trajectory
@@ -188,9 +186,13 @@ class TestTrajectory:
         tvlqr_config = TVLQRConfig()
         gains = compute_tvlqr_gains(traj, vehicle_config, tvlqr_config, control_config, sim_config)
 
-        assert len(gains) == N - 1
+        # Gains are computed at control rate (50 Hz) over trajectory duration
+        # Trajectory is 30s, control_rate=50Hz -> ~1500 gains
+        expected_num_gains = int(traj.time[-1] * tvlqr_config.control_rate)
+        assert len(gains) == expected_num_gains
+        # Each gain is 3x6 (nu x nx for outer loop)
         for K in gains:
-            assert K.shape == (4, 12)
+            assert K.shape == (3, 6)
 
 
 if __name__ == "__main__":
