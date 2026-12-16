@@ -93,7 +93,7 @@ def test_F_matrix_check():
         a_start = C_true_start @ a_hat_true_start + np.array([-9.81, 0.0, 0.0])
 
         # Quaternion propagation (exact exponential map for constant angular velocity)
-        rot_vec = 0.5 * w_hat_true_start * dt
+        rot_vec = w_hat_true_start * dt
         theta = np.linalg.norm(rot_vec)
         if theta < 1e-12:
             dq = np.array([1.0, 0.0, 0.0, 0.0])
