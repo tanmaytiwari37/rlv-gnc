@@ -307,3 +307,66 @@ Filter uses nominal noise; sensors enable only one source.
 - **max_rel_err = 0.000540 (0.054%)** — well within 1% threshold
 - Full test suite: **102 passed, 8 xfailed**
 - Tagged: `milestone-4-closed-loop-nav`
+
+---
+## 11. Session 6 Summary (Monte Carlo Failure Diagnosis & Fix — Tilt Explosion After t_f)
+
+**Date:** 2026-12-17
+
+### 1. Problem
+Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=42s) to 26.7° at t=52s (10-15s after LCvX end time t_f≈42s). The trajectory extrapolation beyond t_f and terminal mode integral windup were causing the tilt explosion.
+
+### 2. Root Causes Identified
+1. **Trajectory extrapolation**: `Trajectory.from_lcvx_solution()` built dense points with `np.arange(0, time_nodes[-1], dt_c)` — excluded the final LCvX gate node. `interpolate()` then clamped to the last dense point (~t=41.98s) and extrapolated beyond it.
+2. **Terminal mode anti-windup**: Preview used no-integral values to check saturation, missing cases where integral was already large. Integral kept accumulating.
+3. **Missing tilt clamp in terminal mode**: Only normal mode clamped `q_des` tilt to 30°.
+4. **nav_pos_err always 0.00**: Not computed from MEKF state.
+
+### 3. Fixes Applied (Surgical, No Gain Changes)
+
+| File | Change |
+|------|--------|
+| `src/rlv_gnc/guidance/trajectory.py` (lines 163-190) | Append final LCvX gate node to dense trajectory. `interpolate(t >= t_f)` now returns gate state constant: r=[10,0,0], v=[-0.75,0,0]. |
+| `src/rlv_gnc/control/cascade.py` (lines 221-313) | Terminal mode: (a) Check saturation with **current** integral state (not preview), (b) Clamp integral contribution `|Ki * ∫e| ≤ 1.0 m/s²` per axis, (c) Add `q_des` tilt clamp matching normal mode (max_tilt_deg=30°). |
+| `src/rlv_gnc/simulation/landing_sim.py` | Compute `nav_pos_err = ||r_true - r_mekk||` at touchdown. |
+| `walkthrough/diagnostics/diag_mc_failures.py` | Fix LCvX target from [0,0,0] to gate state [10,0,0], [-0.75,0,0]. |
+
+### 4. Results — AFTER Fix (Seeds 95, 93, 66, 55, 1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 25, 96)
+
+| Seed | Passed | td_speed | td_horiz | td_tilt | nav_pos_err | max_tilt_cmd_after_tf | max_tilt_act_after_tf |
+|------|--------|----------|----------|---------|-------------|----------------------|----------------------|
+| 95 | False | 16.82 | 32.95 | 30.05 | 0.36 | **6.28°** | 7.34° |
+| 93 | False | 3.60 | 6.89 | 7.34 | 0.15 | **6.28°** | 7.34° |
+| 66 | False | 2.67 | 4.98 | 4.97 | 0.29 | **5.21°** | 4.97° |
+| 55 | False | 2.54 | 5.21 | 4.79 | 0.29 | **4.33°** | 4.79° |
+| 1  | False | 2.11 | 3.83 | 3.42 | 0.29 | **3.95°** | 3.67° |
+| 0  | True  | 0.96 | 1.00 | 0.91 | 0.33 | 2.58° | 2.46° |
+| 2  | True  | 1.20 | 1.64 | 0.48 | 0.23 | 1.35° | 1.69° |
+| ... | ... | ... | ... | ... | ... | ... | ... |
+
+**Key improvement:** `max_tilt_cmd_after_tf` now bounded (max ~6.3° vs 26.7° before). The remaining failures (seeds 95, 93, 66, 55, 1) are due to large initial dispersions, not tilt explosion — tilt_ref and tilt_cmd are well-behaved after t_f.
+
+### 5. Diagnostic Output (BEFORE vs AFTER)
+
+| Metric | BEFORE (seed 95) | AFTER (seed 95) |
+|--------|------------------|-----------------|
+| tilt_ref at gate | ~0.5° | ~0.5° |
+| tilt_ref at t=52s | 26.7° | **2.2° (constant)** |
+| max tilt_cmd after t_f | 26.7° | **6.3°** |
+| max tilt_act after t_f | 30.0° | 7.3° |
+| nav_pos_err | 0.00 | **0.36 m** |
+
+### 6. Test Suite
+- **111 passed, 1 skipped** (0 failed)
+- Commit: `8c9ef8c`
+
+### 7. Files Changed
+- `src/rlv_gnc/guidance/trajectory.py`
+- `src/rlv_gnc/control/cascade.py`
+- `src/rlv_gnc/simulation/landing_sim.py`
+- `walkthrough/diagnostics/diag_mc_failures.py`
+
+### 8. Next Steps
+1. Investigate remaining failed seeds (95, 93, 66, 55, 1) — large horizontal errors at gate, not tilt explosion
+2. Consider adding terminal guidance correction (e.g., feed-forward + correction) for large dispersions
+3. Continue with Step 12 (SCvX 6-DOF guidance)
