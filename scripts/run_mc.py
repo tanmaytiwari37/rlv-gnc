@@ -1,210 +1,471 @@
 #!/usr/bin/env python
 """
-Run Monte Carlo simulations for the RLV GNC simulator.
+Monte Carlo script for RLV GNC with MEKF navigation.
 
-Usage: python scripts/run_mc.py [--runs 200] [--workers 5] [--config configs/vehicle.yaml]
+Runs N cases with physical dispersions (initial state, mass, body rate, density, wind,
+thrust, Isp, inertia) AND seeded sensor noise. One seed controls both.
+
+Uses ProcessPoolExecutor with max_workers=5. Appends results to runs/mc_mekf_<N>.jsonl
+as they finish. On restart, skips seeds already in the file.
+
+Per-run metrics saved:
+- seed, passed, v_vert, v_horiz, speed, horiz_err, tilt, max_gimbal, fuel_used,
+  contact_time, touchdown nav errors (pos, vel, tilt) and their 1-sigma,
+  mean NEES over t>=5 s, wall time
 """
-import argparse
-import os
+
+from __future__ import annotations
 import sys
+import os
+import json
+import time
+import argparse
+import numpy as np
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+from typing import Dict, List, Optional, Any
 
-import numpy as np
-import h5py
+# Ensure src is in path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-# Thread hygiene: set BEFORE importing numpy in workers
-for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS"):
-    os.environ.setdefault(k, "1")
-
-
-def _init_worker():
-    """Worker initializer: warm up Numba JIT cache."""
-    # Numba functions are already compiled with cache=True
-    pass
+from rlv_gnc.core.config import load_config
+from rlv_gnc.simulation.landing_sim import simulate_landing, SimulationResult
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.navigation.mekf15 import create_mekf15, MEKFState
+from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize
+from rlv_gnc.dynamics.rigid_body_6dof import IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
+from scipy.stats import chi2
 
 
-def run_single_mc(args_tuple) -> dict:
+# Dispersion definitions matching step_10b_dispersions.py (1-sigma values)
+DISPERSIONS = {
+    "pos_std": 10.0,           # m
+    "vel_std": 1.0,            # m/s
+    "att_std_deg": 1.0,        # deg
+    "mass_std_kg": 50.0,       # kg
+    "omega_std_deg_s": 0.5,    # deg/s
+    "rho_rel_std": 0.1,        # 10% density variation
+    "wind_std": 2.0,           # m/s wind
+    "thrust_rel_std": 0.02,    # 2% thrust variation
+    "isp_rel_std": 0.01,       # 1% Isp variation
+    "inertia_rel_std": 0.05,   # 5% inertia variation
+}
+
+
+def load_existing_results(output_file: Path) -> Dict[int, Dict]:
+    """Load already-completed seeds from JSONL file."""
+    completed = {}
+    if output_file.exists():
+        with open(output_file, "r") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        result = json.loads(line)
+                        completed[result["seed"]] = result
+                    except json.JSONDecodeError:
+                        pass
+    return completed
+
+
+def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any]:
     """
-    Run a single Monte Carlo simulation.
+    Run a single Monte Carlo case with given seed.
 
-    Args:
-        args_tuple: (seed, config_dict, t_final)
-
-    Returns:
-        Summary dict with key metrics
+    The seed controls BOTH physical dispersions AND sensor noise.
+    Returns a dictionary with all metrics.
     """
-    seed, config_dict, t_final = args_tuple
+    start_time = time.perf_counter()
 
-    # Reconstruct config objects from dict
-    from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, SensorConfig
-    from rlv_gnc.core.config import GuidanceConfig, ControlConfig, SimConfig, Config
+    # Load config
+    if config_path:
+        cfg = load_config(config_path)
+    else:
+        cfg = load_config()
 
-    vehicle = VehicleConfig(**config_dict.get("vehicle", {}))
-    environment = EnvironmentConfig(**config_dict.get("environment", {}))
-    sensors = SensorConfig(**config_dict.get("sensors", {}))
-    guidance = GuidanceConfig(**config_dict.get("guidance", {}))
-    control = ControlConfig(**config_dict.get("control", {}))
-    sim = SimConfig(**config_dict.get("sim", {}))
+    vehicle = cfg.vehicle
+    env = cfg.environment
+    control_cfg = cfg.control
+    sim_cfg = cfg.sim
+    guidance_cfg = cfg.guidance
+    sensor_cfg = cfg.sensors
 
-    config = Config(vehicle, environment, sensors, guidance, control, sim)
-
-    # Override sim t_final if provided
-    if t_final is not None:
-        sim.t_final = t_final
-
+    # Set the master seed for this run
     np.random.seed(seed)
 
-    # Run simulation
-    from rlv_gnc.simulation.scheduler import run_closed_loop_simulation, SchedulerConfig
+    # --- Apply dispersions to initial state ---
+    pos_disp = np.random.normal(0, DISPERSIONS["pos_std"], 3)
+    vel_disp = np.random.normal(0, DISPERSIONS["vel_std"], 3)
+    att_disp_deg = np.random.normal(0, DISPERSIONS["att_std_deg"], 3)
+    mass_disp = np.random.normal(0, DISPERSIONS["mass_std_kg"])
+    omega_disp_deg = np.random.normal(0, DISPERSIONS["omega_std_deg_s"], 3)
 
-    scheduler_config = SchedulerConfig(
-        dt_plant=sim.dt_plant,
-        dt_nav=sim.dt_nav,
-        dt_control=sim.dt_control,
-        dt_guidance=sim.dt_guidance,
-        t_final=sim.t_final,
-        log_rate=sim.log_rate,
+    # Solve LCvX to get reference trajectory for initial attitude
+    from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
+    from rlv_gnc.guidance.trajectory import Trajectory
+
+    lcvx_cfg = LCvX3DOFConfig(
+        N_nodes=100, max_iters=guidance_cfg.max_iters_cold,
+        trust_region_initial=guidance_cfg.trust_region_initial,
+        trust_region_min=guidance_cfg.trust_region_min,
+        virtual_control_weight=guidance_cfg.virtual_control_weight,
+        glide_slope_angle_deg=guidance_cfg.glide_slope_angle_deg,
+        max_tilt_deg=guidance_cfg.max_tilt_deg,
+        max_omega_deg_s=guidance_cfg.max_omega_deg_s,
+        solver="CLARABEL", verbose=False
     )
 
-    # Need to run without the convenience function to use our config
-    from rlv_gnc.simulation.scheduler import MultiRateScheduler, SimulationLog
+    r0_nom = np.array([sim_cfg.init_altitude, 0.0, sim_cfg.init_downrange])
+    v0_nom = np.array(sim_cfg.init_velocity)
+    m0_nom = vehicle.mass_wet
+    r_tgt = np.zeros(3)
+    v_tgt = np.zeros(3)
+    t_go = 42.0
 
-    scheduler = MultiRateScheduler(
-        scheduler_config,
-        vehicle, environment, guidance, control, sensors, sim
+    lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
+    lcvx_res = lcvx.solve(r0_nom, v0_nom, m0_nom, r_tgt, v_tgt, t_go)
+
+    if not lcvx_res.get("success", False):
+        return {
+            "seed": seed,
+            "passed": False,
+            "wall_time": time.perf_counter() - start_time,
+            "error": "LCvX failed"
+        }
+
+    ref = Trajectory.from_lcvx_solution(lcvx_res)
+    rp0 = ref.interpolate(0.0)
+    init_q = rp0.q_IB
+    init_pitch = np.degrees(2.0 * init_q[2])
+    init_yaw = np.degrees(2.0 * init_q[1])
+
+    # Build initial state with dispersions
+    init_alt = sim_cfg.init_altitude + pos_disp[0]
+    init_downrange = sim_cfg.init_downrange + pos_disp[2]
+    init_vel = np.array(sim_cfg.init_velocity) + vel_disp
+    init_pitch_disp = init_pitch + att_disp_deg[1]
+    init_yaw_disp = init_yaw + att_disp_deg[2]
+    init_roll_disp = att_disp_deg[0]
+    init_mass = vehicle.mass_wet + mass_disp
+    init_omega = np.radians(omega_disp_deg)
+
+    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
+    x0 = make_initial_state(init_alt, init_downrange, init_vel,
+                           (init_roll_disp, init_pitch_disp, init_yaw_disp), init_omega, init_mass)
+
+    # Atmosphere dispersions
+    rho_scale = 1.0 + np.random.normal(0, DISPERSIONS["rho_rel_std"])
+    wind_scale = np.random.normal(0, DISPERSIONS["wind_std"], 3)
+    atmosphere_dispersions = {"rho_rel_std": DISPERSIONS["rho_rel_std"], "wind_std": DISPERSIONS["wind_std"]}
+
+    # Vehicle parameter dispersions
+    thrust_scale = 1.0 + np.random.normal(0, DISPERSIONS["thrust_rel_std"])
+    isp_scale = 1.0 + np.random.normal(0, DISPERSIONS["isp_rel_std"])
+    inertia_scale = 1.0 + np.random.normal(0, DISPERSIONS["inertia_rel_std"])
+    vehicle_dispersions = {
+        "thrust_rel_std": DISPERSIONS["thrust_rel_std"],
+        "isp_rel_std": DISPERSIONS["isp_rel_std"],
+        "inertia_rel_std": DISPERSIONS["inertia_rel_std"]
+    }
+
+    # --- Run simulation with MEKF navigation ---
+    # Pass the seed to simulate_landing which will use it for sensor noise
+    result = simulate_landing(
+        cfg,
+        x0=x0,
+        seed=seed,
+        log_detail=False,
+        truth_log=True,
+        truth_log_hz=100.0,
+        atmosphere_dispersions=atmosphere_dispersions,
+        vehicle_dispersions=vehicle_dispersions,
+        nav="mekf"
     )
-    scheduler.initialize()
 
-    max_steps = int(sim.t_final / sim.dt_plant) + 100
-    log = SimulationLog(max_steps)
-    log = scheduler.run(log)
+    wall_time = time.perf_counter() - start_time
 
-    # Extract touchdown metrics
-    final_state = log.true_state[-1]
-    final_pos = final_state[0:3]
-    final_vel = final_state[3:6]
-    final_quat = final_state[6:10]
+    # Compute touchdown navigation errors and NEES from nav_log
+    nav_pos_err = 0.0
+    nav_vel_err = 0.0
+    nav_tilt_err = 0.0
+    nav_pos_1sigma = 0.0
+    nav_vel_1sigma = 0.0
+    nav_tilt_1sigma = 0.0
+    mean_nees = 0.0
 
-    # Tilt angle
-    from rlv_gnc.core.quaternion import quat_to_dcm
-    C_IB = quat_to_dcm(final_quat)
-    x_body_I = C_IB[:, 0]
-    cos_tilt = x_body_I[0]
-    tilt_deg = float(np.degrees(np.arccos(np.clip(cos_tilt, -1.0, 1.0))))
+    if result.nav_log is not None and len(result.nav_log['t']) > 0:
+        t_nav = result.nav_log['t']
+        r_true = result.nav_log['r_true']
+        v_true = result.nav_log['v_true']
+        q_true = result.nav_log['q_true']
+        r_est = result.nav_log['r_est']
+        v_est = result.nav_log['v_est']
+        q_est = result.nav_log['q_est']
+        P_diag = result.nav_log['P_diag']
 
-    # Fuel used
-    fuel_used = vehicle.mass_wet - final_state[14] if len(final_state) > 14 else 0.0
+        # Touchdown nav errors (last entry)
+        if len(r_true) > 0:
+            idx = -1
+            dr = r_true[idx] - r_est[idx]
+            dv = v_true[idx] - v_est[idx]
+            nav_pos_err = np.linalg.norm(dr)
+            nav_vel_err = np.linalg.norm(dv)
 
-    # Check if all replans succeeded
-    replan_success = all(log.replan_success) if log.replan_success else False
+            # Attitude error at touchdown
+            qe = q_est[idx]
+            qe_conj = np.array([qe[0], -qe[1], -qe[2], -qe[3]])
+            dqe = quat_mul(qe_conj, q_true[idx])
+            if dqe[0] < 0:
+                dqe = -dqe
+            dtheta = 2.0 * dqe[1:]
+            nav_tilt_err = np.degrees(np.linalg.norm(dtheta))
+
+            # 1-sigma from covariance at touchdown
+            P_final = np.diag(P_diag[idx])
+            nav_pos_1sigma = float(np.sqrt(P_final[0, 0] + P_final[1, 1] + P_final[2, 2]))
+            nav_vel_1sigma = float(np.sqrt(P_final[3, 3] + P_final[4, 4] + P_final[5, 5]))
+            # Attitude 1-sigma (tilt = sqrt(var_y + var_z))
+            nav_tilt_1sigma = float(np.degrees(np.sqrt(P_final[7, 7] + P_final[8, 8])))
+
+        # Mean NEES over t >= 5s
+        if len(t_nav) > 0:
+            mask = t_nav >= 5.0
+            if np.any(mask):
+                nees_vals = []
+                for i in np.where(mask)[0]:
+                    dr = r_true[i] - r_est[i]
+                    dv = v_true[i] - v_est[i]
+                    qe = q_est[i]
+                    qe_conj = np.array([qe[0], -qe[1], -qe[2], -qe[3]])
+                    dqe = quat_mul(qe_conj, q_true[i])
+                    if dqe[0] < 0:
+                        dqe = -dqe
+                    dtheta = 2.0 * dqe[1:]
+
+                    P = np.diag(P_diag[i])
+                    try:
+                        dx = np.zeros(15)
+                        dx[0:3] = dr
+                        dx[3:6] = dv
+                        dx[6:9] = dtheta
+                        # bias errors not available in nav_log, skip those blocks
+                        # Just compute NEES for pos/vel/att (9 dof)
+                        nees = dr @ np.linalg.inv(P[0:3, 0:3]) @ dr \
+                               + dv @ np.linalg.inv(P[3:6, 3:6]) @ dv \
+                               + dtheta @ np.linalg.inv(P[6:9, 6:9]) @ dtheta
+                        nees_vals.append(nees)
+                    except np.linalg.LinAlgError:
+                        pass
+
+                if nees_vals:
+                    mean_nees = np.mean(nees_vals)
+
+    def to_python(val):
+        """Convert numpy types to Python native types for JSON serialization."""
+        if isinstance(val, (np.bool_, np.integer, np.floating)):
+            return val.item()
+        return val
 
     return {
-        "seed": seed,
-        "touchdown_pos": final_pos.tolist(),
-        "touchdown_vel": final_vel.tolist(),
-        "touchdown_tilt_deg": tilt_deg,
-        "fuel_used_kg": float(fuel_used),
-        "solver_success": replan_success,
-        "wall_time_s": 0.0,  # Could add timing
-        "final_time": float(log.time[-1]),
-        "final_altitude": float(final_pos[0]),
-        "downrange_error": float(np.sqrt(final_pos[1]**2 + final_pos[2]**2)),
-        "speed": float(np.linalg.norm(final_vel)),
+        "seed": to_python(seed),
+        "passed": to_python(result.passed),
+        "v_vert": to_python(result.v_vert),
+        "v_horiz": to_python(result.v_horiz),
+        "speed": to_python(np.sqrt(result.v_vert**2 + result.v_horiz**2)),
+        "horiz_err": to_python(result.horiz_err),
+        "tilt": to_python(result.tilt),
+        "max_gimbal": to_python(result.max_gimbal),
+        "fuel_used": to_python(result.lcvx_fuel),
+        "contact_time": to_python(result.contact_time),
+        "nav_pos_err": to_python(nav_pos_err),
+        "nav_vel_err": to_python(nav_vel_err),
+        "nav_tilt_err": to_python(nav_tilt_err),
+        "nav_pos_1sigma": to_python(nav_pos_1sigma),
+        "nav_vel_1sigma": to_python(nav_vel_1sigma),
+        "nav_tilt_1sigma": to_python(nav_tilt_1sigma),
+        "mean_nees": to_python(mean_nees),
+        "wall_time": to_python(wall_time),
+        "lcvx_status": result.lcvx_status,
+        "lcvx_tf": to_python(result.lcvx_tf)
     }
 
 
+def print_summary(results: List[Dict], n_total: int):
+    """Print final Monte Carlo summary statistics."""
+    if not results:
+        print("No results to summarize.")
+        return
+
+    passed = [r for r in results if r.get("passed", False)]
+    failed = [r for r in results if not r.get("passed", False)]
+    n_pass = len(passed)
+    n_total_ran = len(results)
+
+    print("\n" + "=" * 80)
+    print(f"MONTE CARLO SUMMARY ({n_pass}/{n_total_ran} passed, {100*n_pass/n_total_ran:.1f}%)")
+    print("=" * 80)
+
+    # Metrics to summarize
+    metrics = {
+        "speed": "Landing Speed (m/s)",
+        "horiz_err": "Horizontal Error (m)",
+        "tilt": "Max Tilt (deg)",
+        "max_gimbal": "Max Gimbal (deg)",
+        "fuel_used": "Fuel Used (kg)",
+    }
+
+    for key, label in metrics.items():
+        vals = np.array([r[key] for r in results if key in r])
+        if len(vals) == 0:
+            continue
+        print(f"\n{label}:")
+        print(f"  Mean:   {np.mean(vals):.3f}")
+        print(f"  Std:    {np.std(vals):.3f}")
+        print(f"  Min:    {np.min(vals):.3f}")
+        print(f"  Max:    {np.max(vals):.3f}")
+        print(f"  Median: {np.median(vals):.3f}")
+        print(f"  95%ile: {np.percentile(vals, 95):.3f}")
+
+    # Mean NEES
+    nees_vals = [r.get("mean_nees", 0) for r in results if "mean_nees" in r and r["mean_nees"] > 0]
+    if nees_vals:
+        print(f"\nMean NEES (t>=5s, 9 dof):")
+        print(f"  Mean:   {np.mean(nees_vals):.3f}")
+        print(f"  Std:    {np.std(nees_vals):.3f}")
+        print(f"  Min:    {np.min(nees_vals):.3f}")
+        print(f"  Max:    {np.max(nees_vals):.3f}")
+
+    # Failed seeds
+    if failed:
+        print(f"\nFAILED SEEDS ({len(failed)}):")
+        for r in failed:
+            speed = r.get('speed', 'N/A')
+            horiz_err = r.get('horiz_err', 'N/A')
+            tilt = r.get('tilt', 'N/A')
+            max_gimbal = r.get('max_gimbal', 'N/A')
+            fuel = r.get('fuel_used', 'N/A')
+            mean_nees = r.get('mean_nees', 'N/A')
+            def fmt(val, fmt_str):
+                try:
+                    return fmt_str.format(val)
+                except (ValueError, TypeError):
+                    return str(val)
+            print(f"  seed={r['seed']}: passed={r['passed']}, "
+                  f"speed={fmt(speed, '{:.2f}')}, "
+                  f"horiz_err={fmt(horiz_err, '{:.2f}')}, "
+                  f"tilt={fmt(tilt, '{:.2f}')}, "
+                  f"max_gimbal={fmt(max_gimbal, '{:.2f}')}, "
+                  f"fuel={fmt(fuel, '{:.1f}')}, "
+                  f"mean_nees={fmt(mean_nees, '{:.2f}')}")
+            if "error" in r:
+                print(f"    Error: {r['error']}")
+
+    # Wall time stats
+    wall_times = [r.get("wall_time", 0) for r in results if "wall_time" in r]
+    if wall_times:
+        print(f"\nWall time per run:")
+        print(f"  Mean:   {np.mean(wall_times):.1f} s")
+        print(f"  Std:    {np.std(wall_times):.1f} s")
+        print(f"  Min:    {np.min(wall_times):.1f} s")
+        print(f"  Max:    {np.max(wall_times):.1f} s")
+        total_time = sum(wall_times)
+        print(f"  Total (sequential): {total_time:.1f} s")
+        print(f"  Estimate for N=100 (5 workers): {total_time / len(wall_times) * 100 / 5:.1f} s")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Run Monte Carlo simulations")
-    parser.add_argument("--runs", type=int, default=200, help="Number of MC runs")
-    parser.add_argument("--workers", type=int, default=5, help="Number of parallel workers")
-    parser.add_argument("--config", type=str, default="configs/vehicle.yaml",
-                        help="Path to config YAML")
-    parser.add_argument("--output", type=str, default="runs/mc_results.h5",
-                        help="Output HDF5 file")
-    parser.add_argument("--t-final", type=float, default=None,
-                        help="Override final simulation time")
+    parser = argparse.ArgumentParser(description="Run Monte Carlo simulation with MEKF navigation")
+    parser.add_argument("-n", "--num-runs", type=int, default=100,
+                        help="Number of Monte Carlo runs (default: 100)")
+    parser.add_argument("--max-workers", type=int, default=5,
+                        help="Number of parallel workers (default: 5)")
+    parser.add_argument("--config", type=str, default=None,
+                        help="Path to vehicle config YAML (default: use built-in)")
+    parser.add_argument("--output-dir", type=str, default="runs",
+                        help="Output directory for results (default: runs)")
     args = parser.parse_args()
 
-    config_path = Path(args.config)
-    if not config_path.exists():
-        config_path = Path(__file__).parent.parent / args.config
+    n_runs = args.num_runs
+    max_workers = args.max_workers
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(exist_ok=True)
 
-    # Load config as dict for pickling
-    import yaml
-    with open(config_path) as f:
-        config_dict = yaml.safe_load(f)
+    output_file = output_dir / f"mc_mekf_{n_runs}.jsonl"
 
-    output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Load already completed seeds
+    completed = load_existing_results(output_file)
+    print(f"Found {len(completed)} already-completed seeds in {output_file}")
 
-    print("=" * 60)
-    print("RLV GNC — Monte Carlo")
-    print("=" * 60)
-    print(f"Runs: {args.runs}")
-    print(f"Workers: {args.workers}")
-    print(f"Output: {output_path}")
-    print(f"Config: {config_path}")
-    print()
+    # Determine which seeds to run
+    all_seeds = list(range(n_runs))
+    seeds_to_run = [s for s in all_seeds if s not in completed]
 
-    # Run Monte Carlo
-    seeds = list(range(args.runs))
-    task_args = [(seed, config_dict, args.t_final) for seed in seeds]
+    if not seeds_to_run:
+        print("All seeds already completed. Nothing to do.")
+        # Still print summary from existing results
+        results = list(completed.values())
+        results.sort(key=lambda r: r["seed"])
+        print_summary(results, n_runs)
+        return 0
 
-    results = []
-    with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker) as executor:
-        futures = {executor.submit(run_single_mc, arg): arg[0] for arg in task_args}
+    print(f"Running {len(seeds_to_run)} seeds (0 to {n_runs-1}, skipping completed)...")
+    print(f"Using ProcessPoolExecutor(max_workers={max_workers})")
+    print(f"Results will be appended to {output_file}")
+    print("=" * 80)
 
-        for i, future in enumerate(as_completed(futures)):
-            result = future.result()
-            results.append(result)
-            if (i + 1) % 10 == 0 or (i + 1) == args.runs:
-                print(f"Completed {i + 1}/{args.runs} runs...")
+    config_path = args.config
 
-    # Sort by seed
-    results.sort(key=lambda x: x["seed"])
+    # Run in parallel
+    results = list(completed.values())
 
-    # Save to HDF5
-    with h5py.File(output_path, "w") as f:
-        # Scalar results
-        grp_scalar = f.create_group("scalar")
-        n = len(results)
-        grp_scalar.create_dataset("seed", data=np.array([r["seed"] for r in results]))
-        grp_scalar.create_dataset("touchdown_pos", data=np.array([r["touchdown_pos"] for r in results]))
-        grp_scalar.create_dataset("touchdown_vel", data=np.array([r["touchdown_vel"] for r in results]))
-        grp_scalar.create_dataset("touchdown_tilt_deg", data=np.array([r["touchdown_tilt_deg"] for r in results]))
-        grp_scalar.create_dataset("fuel_used_kg", data=np.array([r["fuel_used_kg"] for r in results]))
-        grp_scalar.create_dataset("solver_success", data=np.array([r["solver_success"] for r in results]))
-        grp_scalar.create_dataset("final_time", data=np.array([r["final_time"] for r in results]))
-        grp_scalar.create_dataset("final_altitude", data=np.array([r["final_altitude"] for r in results]))
-        grp_scalar.create_dataset("downrange_error", data=np.array([r["downrange_error"] for r in results]))
-        grp_scalar.create_dataset("speed", data=np.array([r["speed"] for r in results]))
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        future_to_seed = {
+            executor.submit(run_single_mc, seed, config_path): seed
+            for seed in seeds_to_run
+        }
 
-    # Compute statistics
-    tilt = np.array([r["touchdown_tilt_deg"] for r in results])
-    downrange = np.array([r["downrange_error"] for r in results])
-    speed = np.array([r["speed"] for r in results])
-    fuel = np.array([r["fuel_used_kg"] for r in results])
-    success = np.array([r["solver_success"] for r in results])
+        for future in as_completed(future_to_seed):
+            seed = future_to_seed[future]
+            try:
+                result = future.result()
 
-    print(f"\nMonte Carlo complete: {len(results)} runs")
-    print(f"\nStatistics:")
-    print(f"  Solver success rate: {100*np.mean(success):.1f}%")
-    print(f"  Tilt (deg): mean={np.mean(tilt):.2f}, std={np.std(tilt):.2f}, max={np.max(tilt):.2f}")
-    print(f"  Downrange error (m): mean={np.mean(downrange):.2f}, std={np.std(downrange):.2f}, max={np.max(downrange):.2f}")
-    print(f"  Touchdown speed (m/s): mean={np.mean(speed):.2f}, std={np.std(speed):.2f}, max={np.max(speed):.2f}")
-    print(f"  Fuel used (kg): mean={np.mean(fuel):.1f}, std={np.std(fuel):.1f}")
+                # Append to JSONL file immediately
+                with open(output_file, "a") as f:
+                    f.write(json.dumps(result) + "\n")
 
-    # Percentiles
-    print(f"\nPercentiles:")
-    for p in [50, 90, 95, 99]:
-        print(f"  Tilt {p}th: {np.percentile(tilt, p):.2f} deg")
-        print(f"  Downrange {p}th: {np.percentile(downrange, p):.2f} m")
-        print(f"  Speed {p}th: {np.percentile(speed, p):.2f} m/s")
+                # Only add to results after successful write
+                results.append(result)
 
-    print(f"\nResults saved to: {output_path}")
+                # Print progress
+                status = "PASS" if result.get("passed", False) else "FAIL"
+                wall = result.get("wall_time", 0)
+                print(f"seed={seed:3d}  {status}  "
+                      f"speed={result.get('speed', 0):.2f}  "
+                      f"horiz_err={result.get('horiz_err', 0):.2f}  "
+                      f"tilt={result.get('tilt', 0):.2f}  "
+                      f"wall={wall:.1f}s")
 
-    return 0
+            except Exception as e:
+                print(f"seed={seed:3d}  ERROR: {e}")
+                error_result = {
+                    "seed": seed,
+                    "passed": False,
+                    "wall_time": 0.0,
+                    "error": str(e)
+                }
+                results.append(error_result)
+                with open(output_file, "a") as f:
+                    f.write(json.dumps(error_result) + "\n")
+
+    # Sort results by seed for consistent output
+    results.sort(key=lambda r: r["seed"])
+
+    # Print final summary
+    print_summary(results, n_runs)
+
+    # Return exit code based on pass rate
+    n_passed = sum(1 for r in results if r.get("passed", False))
+    return 0 if n_passed > len(results) / 2 else 1
 
 
 if __name__ == "__main__":
