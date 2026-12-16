@@ -8,9 +8,9 @@ Contains the exact closed-loop simulation logic from step 10.
 from __future__ import annotations
 import numpy as np
 from dataclasses import dataclass
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
-from ..core.config import load_config, Config, VehicleConfig, EnvironmentConfig, GuidanceConfig, ControlConfig, SimConfig
+from ..core.config import load_config, Config, VehicleConfig, EnvironmentConfig, GuidanceConfig, ControlConfig, SimConfig, SensorConfig
 from ..guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
 from ..control.cascade import CascadeController, CascadeConfig
 from ..guidance.trajectory import Trajectory
@@ -20,7 +20,9 @@ from ..dynamics.rigid_body_6dof import (
 from ..core.integrator import rk4_step_6dof
 from ..dynamics.atmosphere import create_atmosphere
 from ..dynamics.actuators import create_actuators
-from ..core.quaternion import quat_to_dcm, quat_between_vectors, quat_error
+from ..core.quaternion import quat_to_dcm, quat_between_vectors, quat_error, quat_mul, quat_normalize
+from ..navigation.sensors import SensorSuite
+from ..navigation.mekf15 import MEKF15, MEKFConfig, MEKFState, create_mekf15
 
 
 @dataclass
@@ -39,6 +41,9 @@ class SimulationResult:
     lcvx_fuel: float
     detailed_log: Optional[List[Dict[str, Any]]] = None
     truth_log: Optional[Dict[str, Any]] = None
+    # Nav estimation log (when nav="mekf"): t, r_true, v_true, q_true, r_est, v_est, q_est,
+    # b_a_est, b_g_est, P_diag at control rate (50 Hz)
+    nav_log: Optional[Dict[str, Any]] = None
 
 
 def simulate_landing(
@@ -50,7 +55,10 @@ def simulate_landing(
     truth_log_hz: float = 100.0,
     dispersions: Optional[Dict[str, float]] = None,
     atmosphere_dispersions: Optional[Dict[str, float]] = None,
-    vehicle_dispersions: Optional[Dict[str, float]] = None
+    vehicle_dispersions: Optional[Dict[str, float]] = None,
+    nav: str = "truth",  # "truth" or "mekf"
+    gnss_outage: Optional[Tuple[float, float]] = None,  # (start_time, end_time) no GNSS updates
+    thrust_drop: Optional[Tuple[float, float]] = None,  # (start_time, factor) plant thrust x factor
 ) -> SimulationResult:
     """
     Run closed-loop 6-DOF landing simulation tracking LCvX 3-DOF reference.
@@ -67,9 +75,13 @@ def simulate_landing(
         dispersions: Optional state dispersions dict (pos_std, vel_std, att_std_deg, mass_std_kg, omega_std_deg_s)
         atmosphere_dispersions: Optional atmosphere dispersions dict (rho_rel_std, wind_std)
         vehicle_dispersions: Optional vehicle dispersions dict (thrust_rel_std, isp_rel_std, inertia_rel_std)
+        nav: Navigation source for controller - "truth" (true state) or "mekf" (estimated state)
+        gnss_outage: Optional (start_time, end_time) tuple. No GNSS updates in this window (IMU + radar only).
+        thrust_drop: Optional (start_time, factor) tuple. Plant thrust multiplied by factor from start_time,
+                     NOT known to controller or filter.
 
     Returns:
-        SimulationResult with touchdown metrics, 1 Hz log table, and optionally truth log
+        SimulationResult with touchdown metrics, 1 Hz log table, and optionally truth log and nav log
     """
     if seed is not None:
         np.random.seed(seed)
@@ -142,6 +154,24 @@ def simulate_landing(
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
     ctrl.set_reference_trajectory(ref)
 
+    # --- MEKF Navigation Setup (when nav="mekf") ---
+    mekf = None
+    sensor_suite = None
+    mekf_state = None
+    prev_imu_meas = None  # IMU measurement from previous step (for predict)
+
+    # Nav estimation log (at control rate, 50 Hz)
+    nav_log_t = []
+    nav_log_r_true = []
+    nav_log_v_true = []
+    nav_log_q_true = []
+    nav_log_r_est = []
+    nav_log_v_est = []
+    nav_log_q_est = []
+    nav_log_b_a_est = []
+    nav_log_b_g_est = []
+    nav_log_P_diag = []
+
     # --- 4. Closed-loop simulation ---
     # Initial attitude from reference trajectory at t=0
     rp0 = ref.interpolate(0.0)
@@ -190,6 +220,47 @@ def simulate_landing(
     # Track previous omega for omega_dot_meas
     omega_prev = x[IDX_OMEGA].copy()
 
+    # --- MEKF Navigation Setup (when nav="mekf") ---
+    if nav == "mekf":
+        # Initialize SensorSuite with sensor config
+        sensor_suite = SensorSuite(cfg.sensors, seed=seed)
+
+        # Initialize MEKF with truth + error drawn from P0 (same as Step 11)
+        mekf = create_mekf15(cfg.sensors)
+        rng = np.random.default_rng(seed + 1000)
+        P0 = np.diag([10.0]*3 + [1.0]*3 + [np.deg2rad(1.0)**2]*3 + [1e-4]*3 + [1e-6]*3)
+        dx0 = rng.multivariate_normal(np.zeros(15), P0)  # dx0 = x_true - x_est
+
+        # True state at t=0
+        r_t = x[IDX_POS].copy()
+        v_t = x[IDX_VEL].copy()
+        q_t = x[IDX_QUAT].copy()
+        omega_t = x[IDX_OMEGA].copy()
+
+        # Generate first IMU measurement at t=0 to get initial true biases
+        C_IB = quat_to_dcm(q_t)
+        C_BI = C_IB.T
+        gravity_I = np.array([-9.81, 0.0, 0.0])
+        true_accel_B = C_BI @ np.array([0.0, 0.0, 0.0])  # Initial acceleration (will be updated after first plant step)
+
+        # Generate initial IMU measurement at t=0
+        imu_meas_0 = sensor_suite.step_imu(0.0, true_accel_B, omega_t, gravity_I, C_IB)
+        if imu_meas_0 is None:
+            # Force first measurement
+            sensor_suite._next_imu_t = 0.0
+            imu_meas_0 = sensor_suite.step_imu(0.0, true_accel_B, omega_t, gravity_I, C_IB)
+
+        ba_t, bg_t = sensor_suite.get_biases()
+
+        # Initial quaternion error
+        dq = quat_normalize(np.array([1.0, *(0.5 * dx0[6:9])]))
+        dq_conj = np.array([dq[0], -dq[1], -dq[2], -dq[3]])
+        q0 = quat_normalize(quat_mul(q_t, dq_conj))  # so that q_true = q_est ⊗ dq
+
+        mekf_state = mekf.initialize(r_t - dx0[0:3], v_t - dx0[3:6], q0, P0=P0.copy(),
+                                    b_a=ba_t - dx0[9:12], b_g=bg_t - dx0[12:15])
+        prev_imu_meas = imu_meas_0
+
     # Apply atmosphere dispersions if provided
     rho_scale = 1.0
     wind_scale = np.zeros(3)
@@ -206,6 +277,12 @@ def simulate_landing(
         isp_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("isp_rel_std", 0.0))
         inertia_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("inertia_rel_std", 0.0))
 
+    # Failure case parameters
+    gnss_outage_start = gnss_outage[0] if gnss_outage else None
+    gnss_outage_end = gnss_outage[1] if gnss_outage else None
+    thrust_drop_start = thrust_drop[0] if thrust_drop else None
+    thrust_drop_factor = thrust_drop[1] if thrust_drop else 1.0
+
     max_tilt_act = 0.0
     final_pos = None
     final_vel = None
@@ -219,7 +296,7 @@ def simulate_landing(
     truth_log_omega_B = []
     truth_log_a_I = []
     truth_log_mass = []
-    next_truth_t = 0.0
+    next_truth_t = dt_truth  # Start logging at first truth_log interval, not at t=0
     first_log = True
 
     while t < 90.0 and x[IDX_POS][0] > 0.0:
@@ -233,10 +310,66 @@ def simulate_landing(
         # Apply thrust dispersion
         th_act_dispersed = th_act * thrust_scale
 
+        # Apply thrust_drop failure case: multiply plant thrust by factor from start_time
+        # This is NOT known to controller or filter
+        if thrust_drop_start is not None and t >= thrust_drop_start:
+            th_act_dispersed = th_act_dispersed * thrust_drop_factor
+
         x = rk4_step_6dof(rigid_body_ode, x, u, dt_p, t=t,
                           vehicle=vehicle, env=env, atmosphere_rho=rho,
                           wind_vel=wind, thrust_actual=th_act_dispersed, gimbal_actual=gim_act)
         t += dt_p
+
+        # --- MEKF Navigation (when nav="mekf") ---
+        if nav == "mekf" and mekf is not None and mekf_state is not None:
+            # Get current true state for sensor generation
+            r_true = x[IDX_POS].copy()
+            v_true = x[IDX_VEL].copy()
+            q_true = x[IDX_QUAT].copy()
+            omega_true = x[IDX_OMEGA].copy()
+
+            # True acceleration in body frame for IMU
+            # Compute from ODE (same as truth log)
+            u_for_ode = np.array([th_cmd, gim_cmd[0], gim_cmd[1], gim_cmd[2]])
+            xdot = rigid_body_ode(x, u_for_ode, t, vehicle, env, rho, wind,
+                                  th_act_dispersed, gim_act)
+            a_I_true = xdot[IDX_VEL].copy()
+
+            C_IB = quat_to_dcm(q_true)
+            C_BI = C_IB.T
+            gravity_I = np.array([-9.81, 0.0, 0.0])
+            true_accel_B = C_BI @ a_I_true
+
+            # Generate IMU measurement at t_k
+            imu_meas = sensor_suite.step_imu(t, true_accel_B, omega_true, gravity_I, C_IB)
+
+            # Predict MEKF from t_{k-1} to t_k using IMU sample from START of interval (prev_imu_meas)
+            if prev_imu_meas is not None:
+                dt_imu = t - prev_imu_meas.t
+                mekf_state = mekf.predict(mekf_state, prev_imu_meas.accel, prev_imu_meas.gyro, dt_imu)
+
+            # Generate GNSS measurement at t_k (skip during GNSS outage)
+            in_gnss_outage = (gnss_outage_start is not None and gnss_outage_end is not None and
+                              t >= gnss_outage_start and t < gnss_outage_end)
+            if not in_gnss_outage:
+                gnss_meas = sensor_suite.step_gnss(t, r_true, v_true)
+                if gnss_meas is not None:
+                    mekf_state = mekf.update_gnss_pos(mekf_state, gnss_meas.pos)
+                    mekf_state = mekf.update_gnss_vel(mekf_state, gnss_meas.vel)
+            else:
+                # Still need to advance the GNSS sensor time counter even during outage
+                # so that measurements resume at correct times after outage
+                if t + 1e-12 >= sensor_suite._next_gnss_t:
+                    sensor_suite._next_gnss_t += sensor_suite.dt_gnss
+
+            # Generate Radar measurement at t_k
+            radar_meas = sensor_suite.step_radar(t, r_true, C_IB)
+            if radar_meas is not None:
+                mekf_state = mekf.update_radar(mekf_state, radar_meas.altitude)
+
+            # Update prev_imu_meas for next step
+            if imu_meas is not None:
+                prev_imu_meas = imu_meas
 
         # Truth logging at specified Hz - log when we cross the next nav time
         if truth_log:
@@ -262,9 +395,43 @@ def simulate_landing(
         # Control
         if t >= t_cmd - dt_p/2:
             rp = ref.interpolate(t)
-            th_cmd, gim_cmd = ctrl.compute_control(x, t, x)
+
+            # Use MEKF estimate for controller when nav="mekf"
+            if nav == "mekf" and mekf_state is not None:
+                # Estimated omega = measured gyro - estimated gyro bias
+                # We need the current gyro measurement (at t_k)
+                # Since we just updated MEKF with imu_meas at t_k, we can use that
+                # But if no IMU at this exact t (shouldn't happen at 500Hz), use prev
+                gyro_meas = imu_meas.gyro if imu_meas is not None else (prev_imu_meas.gyro if prev_imu_meas is not None else np.zeros(3))
+                omega_hat = gyro_meas - mekf_state.b_g
+
+                # Controller uses estimated state (14 elements with mass)
+                ctrl_state = np.zeros(14)
+                ctrl_state[IDX_POS] = mekf_state.r_I
+                ctrl_state[IDX_VEL] = mekf_state.v_I
+                ctrl_state[IDX_QUAT] = mekf_state.q_IB
+                ctrl_state[IDX_OMEGA] = omega_hat
+                ctrl_state[IDX_MASS] = x[IDX_MASS]  # True mass (or could estimate)
+
+                th_cmd, gim_cmd = ctrl.compute_control(ctrl_state, t, ctrl_state)  # Pass estimated state for both args
+            else:
+                th_cmd, gim_cmd = ctrl.compute_control(x, t, x)
+
             th_cmd = np.clip(th_cmd, 0.0, 1.0)
             t_cmd += dt_c
+
+            # Nav estimation logging at control rate (50 Hz)
+            if nav == "mekf" and mekf_state is not None:
+                nav_log_t.append(t)
+                nav_log_r_true.append(x[IDX_POS].copy())
+                nav_log_v_true.append(x[IDX_VEL].copy())
+                nav_log_q_true.append(x[IDX_QUAT].copy())
+                nav_log_r_est.append(mekf_state.r_I.copy())
+                nav_log_v_est.append(mekf_state.v_I.copy())
+                nav_log_q_est.append(mekf_state.q_IB.copy())
+                nav_log_b_a_est.append(mekf_state.b_a.copy())
+                nav_log_b_g_est.append(mekf_state.b_g.copy())
+                nav_log_P_diag.append(np.diag(mekf_state.P).copy())
 
             # Detailed logging at control rate for diagnostic window
             if log_detail and 8.5 <= t <= 10.5:
@@ -476,15 +643,15 @@ def simulate_landing(
     truth_log_dict = None
     if truth_log and truth_log_t:
         t_arr = np.array(truth_log_t)
-        # Assertion: log must start at t=0 with uniform dt_plant spacing
-        # The first entry should be at the first plant step after t=0
-        expected_first_t = dt_p
+        # Assertion: log must start at first truth_log interval with uniform truth_log spacing
+        expected_first_t = 1.0 / truth_log_hz
         assert np.isclose(t_arr[0], expected_first_t, atol=dt_p/10), \
             f"Truth log first sample t={t_arr[0]:.6f}, expected {expected_first_t:.6f}"
-        # Assertion: uniform spacing = dt_plant
+        # Assertion: uniform spacing = 1/truth_log_hz
+        expected_dt = 1.0 / truth_log_hz
         dt_diff = np.diff(t_arr)
-        assert np.allclose(dt_diff, dt_p, atol=dt_p/100), \
-            f"Truth log dt not uniform: min={dt_diff.min():.6f}, max={dt_diff.max():.6f}, expected={dt_p:.6f}"
+        assert np.allclose(dt_diff, expected_dt, atol=expected_dt/100), \
+            f"Truth log dt not uniform: min={dt_diff.min():.6f}, max={dt_diff.max():.6f}, expected={expected_dt:.6f}"
 
         truth_log_dict = {
             't': t_arr,
@@ -494,6 +661,22 @@ def simulate_landing(
             'omega_B': np.array(truth_log_omega_B),
             'a_I': np.array(truth_log_a_I),
             'mass': np.array(truth_log_mass),
+        }
+
+    # Nav estimation log (when nav="mekf")
+    nav_log_dict = None
+    if nav == "mekf" and nav_log_t:
+        nav_log_dict = {
+            't': np.array(nav_log_t),
+            'r_true': np.array(nav_log_r_true),
+            'v_true': np.array(nav_log_v_true),
+            'q_true': np.array(nav_log_q_true),
+            'r_est': np.array(nav_log_r_est),
+            'v_est': np.array(nav_log_v_est),
+            'q_est': np.array(nav_log_q_est),
+            'b_a_est': np.array(nav_log_b_a_est),
+            'b_g_est': np.array(nav_log_b_g_est),
+            'P_diag': np.array(nav_log_P_diag),
         }
 
     return SimulationResult(
@@ -509,7 +692,8 @@ def simulate_landing(
         lcvx_tf=tn[-1],
         lcvx_fuel=lcvx_res.get("fuel_used", 0.0),
         detailed_log=detailed_log if log_detail else None,
-        truth_log=truth_log_dict
+        truth_log=truth_log_dict,
+        nav_log=nav_log_dict
     )
 
 

@@ -6,6 +6,10 @@ Tests that simulate_landing() with no dispersions returns the same results as st
 - horiz_err < 5 m
 - tilt < 5 deg
 - Matches step 10 (0.91 / 0.54 / 0.98 within 0.05)
+
+Also tests failure cases:
+- GNSS outage (20-35s): no GNSS updates, IMU + radar only
+- Thrust drop (15s, 0.90x): plant thrust drops 10%, unknown to controller/filter
 """
 
 import pytest
@@ -79,6 +83,96 @@ def test_landing_sim_failed_lcvx():
     # The nominal case should succeed
     result = simulate_landing(cfg, seed=None, log_detail=False)
     assert result.lcvx_status in ["optimal", "optimal_inaccurate"]
+
+
+def test_landing_sim_gnss_outage():
+    """Test GNSS outage failure case (20-35s): no GNSS updates, IMU + radar only.
+
+    With seed=0, nav=mekf:
+    - Should still pass (landing within requirements)
+    - Max nav position error should increase significantly vs nominal (~9.5m vs ~2.8m)
+    - Max nav velocity error should increase significantly vs nominal (~1.4 m/s vs ~0.14 m/s)
+    """
+    cfg = load_config("configs/vehicle.yaml")
+
+    # Run with GNSS outage from 20 to 35 seconds
+    result = simulate_landing(cfg, seed=0, nav="mekf", gnss_outage=(20.0, 35.0))
+
+    # Should still pass landing requirements
+    assert result.passed, f"GNSS outage case failed: speed={np.sqrt(result.v_vert**2 + result.v_horiz**2):.2f}, horiz_err={result.horiz_err:.2f}, tilt={result.tilt:.2f}"
+
+    # Check touchdown metrics meet requirements
+    speed = np.sqrt(result.v_vert**2 + result.v_horiz**2)
+    assert speed < 2.0, f"Landing speed {speed:.2f} m/s >= 2.0 m/s"
+    assert result.horiz_err < 5.0, f"Horizontal error {result.horiz_err:.2f} m >= 5.0 m"
+    assert result.tilt < 5.0, f"Tilt {result.tilt:.2f} deg >= 5.0 deg"
+
+    # Nav errors should be larger than nominal but bounded
+    assert result.nav_log is not None, "nav_log should be available for nav=mekf"
+
+    r_true = result.nav_log['r_true']
+    v_true = result.nav_log['v_true']
+    r_est = result.nav_log['r_est']
+    v_est = result.nav_log['v_est']
+    P_diag = result.nav_log['P_diag']
+
+    pos_err = np.linalg.norm(r_true - r_est, axis=1)
+    vel_err = np.linalg.norm(v_true - v_est, axis=1)
+
+    max_pos_err = np.max(pos_err)
+    max_vel_err = np.max(vel_err)
+
+    # GNSS outage should cause significantly larger nav errors than nominal
+    # Nominal max_pos_err ~2.8m, max_vel_err ~0.14 m/s
+    # With outage: max_pos_err ~9.5m, max_vel_err ~1.4 m/s
+    assert max_pos_err > 5.0, f"Expected large position error during GNSS outage, got {max_pos_err:.2f} m"
+    assert max_vel_err > 0.5, f"Expected large velocity error during GNSS outage, got {max_vel_err:.2f} m/s"
+
+    # But should still be within 3-sigma bounds
+    pos_3sig = 3.0 * np.sqrt(np.sum(P_diag[:, 0:3], axis=1))
+    vel_3sig = 3.0 * np.sqrt(np.sum(P_diag[:, 3:6], axis=1))
+    assert np.max(pos_err) <= np.max(pos_3sig) * 1.5, "Position error should be within reasonable 3-sigma bound"
+    assert np.max(vel_err) <= np.max(vel_3sig) * 1.5, "Velocity error should be within reasonable 3-sigma bound"
+
+
+def test_landing_sim_thrust_drop():
+    """Test thrust drop failure case (15s, 0.90x): plant thrust drops 10%, unknown to controller/filter.
+
+    With seed=0, nav=mekf:
+    - Should FAIL landing (speed >> 2 m/s)
+    - The controller doesn't know about thrust loss so it commands based on wrong thrust model
+    - Nav errors should be similar to nominal (since sensors/estimator still work)
+    """
+    cfg = load_config("configs/vehicle.yaml")
+
+    # Run with thrust drop to 90% starting at 15s
+    result = simulate_landing(cfg, seed=0, nav="mekf", thrust_drop=(15.0, 0.90))
+
+    # This should FAIL - thrust loss is not compensated
+    assert not result.passed, f"Thrust drop case unexpectedly passed: speed={np.sqrt(result.v_vert**2 + result.v_horiz**2):.2f}"
+
+    # Speed should be very high (> 5 m/s)
+    speed = np.sqrt(result.v_vert**2 + result.v_horiz**2)
+    assert speed > 5.0, f"Expected high speed due to uncompensated thrust loss, got {speed:.2f} m/s"
+
+    # Nav errors should be similar to nominal (estimator still works correctly)
+    assert result.nav_log is not None, "nav_log should be available for nav=mekf"
+
+    r_true = result.nav_log['r_true']
+    v_true = result.nav_log['v_true']
+    r_est = result.nav_log['r_est']
+    v_est = result.nav_log['v_est']
+
+    pos_err = np.linalg.norm(r_true - r_est, axis=1)
+    vel_err = np.linalg.norm(v_true - v_est, axis=1)
+
+    max_pos_err = np.max(pos_err)
+    max_vel_err = np.max(vel_err)
+
+    # Nav errors should be similar to nominal (~2.8m pos, ~0.14 m/s vel)
+    # because the estimator still gets correct IMU/GNSS/radar measurements
+    assert max_pos_err < 5.0, f"Unexpectedly large nav position error: {max_pos_err:.2f} m"
+    assert max_vel_err < 0.5, f"Unexpectedly large nav velocity error: {max_vel_err:.2f} m/s"
 
 
 if __name__ == "__main__":
