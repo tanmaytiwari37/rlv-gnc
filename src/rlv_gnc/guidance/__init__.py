@@ -11,6 +11,10 @@ from .lcvx_3dof import (
     LCvX3DOFConfig,
     solve_lcvx_3dof,
 )
+from .replanner import (
+    GuidanceReplanner,
+    ReplanConfig,
+)
 from .scvx_6dof import (
     SCvX6DOF,
     SCvX6DOFConfig,
@@ -19,10 +23,6 @@ from .scvx_6dof import (
 from .trajectory import (
     Trajectory,
     TrajectoryPoint,
-)
-from .replanner import (
-    GuidanceReplanner,
-    ReplanConfig,
 )
 
 __all__ = [

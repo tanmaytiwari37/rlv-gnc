@@ -15,20 +15,22 @@ Key equations:
 - With drag: m*dv/dt = -m*g - 0.5*rho*Cd*A*v*|v|, rho = rho0*exp(-z/H)
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, print_result, save_plot
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, load_config
-from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
-)
+from rlv_gnc.core.config import load_config
 from rlv_gnc.core.integrator import rk4_step_6dof
 from rlv_gnc.dynamics.atmosphere import create_atmosphere
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_POS,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 
 
 def main() -> int:
@@ -235,6 +237,7 @@ def main() -> int:
 
 # Need matplotlib
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

@@ -2,11 +2,13 @@
 Debug the first few steps of the actual step_11_mekf.py run
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
+
 
 # Replicate the exact run_mekf_offline from step_11_mekf.py
 def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int = 0):

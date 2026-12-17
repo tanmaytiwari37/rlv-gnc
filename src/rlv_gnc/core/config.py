@@ -4,10 +4,8 @@ Configuration loading from YAML files using dataclasses.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Tuple, Union
 
 import yaml
-import numpy as np
 
 
 @dataclass
@@ -142,8 +140,12 @@ class GuidanceConfig:
         self.max_omega_deg_s = float(self.max_omega_deg_s)
         assert self.N_nodes > 0, "N_nodes must be positive"
         assert self.max_iters_cold > 0, "max_iters_cold must be positive"
-        assert 0 < self.trust_region_min <= self.trust_region_initial, "trust_region_min must be > 0 and <= trust_region_initial"
-        assert self.glide_slope_angle_deg > 0 and self.glide_slope_angle_deg < 90, "glide_slope_angle_deg must be in (0, 90)"
+        assert (
+            0 < self.trust_region_min <= self.trust_region_initial
+        ), "trust_region_min must be > 0 and <= trust_region_initial"
+        assert (
+            self.glide_slope_angle_deg > 0 and self.glide_slope_angle_deg < 90
+        ), "glide_slope_angle_deg must be in (0, 90)"
 
 
 @dataclass
@@ -201,10 +203,21 @@ class SimConfig:
         self.init_velocity = tuple(float(x) for x in self.init_velocity)
         self.init_attitude_deg = tuple(float(x) for x in self.init_attitude_deg)
         self.init_omega = tuple(float(x) for x in self.init_omega)
-        assert self.dt_plant > 0 and self.dt_nav > 0 and self.dt_control > 0 and self.dt_guidance > 0, "all dt must be positive"
-        assert abs(self.dt_nav / self.dt_plant - round(self.dt_nav / self.dt_plant)) < 1e-9, "dt_nav must be integer multiple of dt_plant"
-        assert abs(self.dt_control / self.dt_plant - round(self.dt_control / self.dt_plant)) < 1e-9, "dt_control must be integer multiple of dt_plant"
-        assert abs(self.dt_guidance / self.dt_plant - round(self.dt_guidance / self.dt_plant)) < 1e-9, "dt_guidance must be integer multiple of dt_plant"
+        assert (
+            self.dt_plant > 0
+            and self.dt_nav > 0
+            and self.dt_control > 0
+            and self.dt_guidance > 0
+        ), "all dt must be positive"
+        assert (
+            abs(self.dt_nav / self.dt_plant - round(self.dt_nav / self.dt_plant)) < 1e-9
+        ), "dt_nav must be integer multiple of dt_plant"
+        assert (
+            abs(self.dt_control / self.dt_plant - round(self.dt_control / self.dt_plant)) < 1e-9
+        ), "dt_control must be integer multiple of dt_plant"
+        assert (
+            abs(self.dt_guidance / self.dt_plant - round(self.dt_guidance / self.dt_plant)) < 1e-9
+        ), "dt_guidance must be integer multiple of dt_plant"
         assert self.t_final > 0, "t_final must be positive"
 
 

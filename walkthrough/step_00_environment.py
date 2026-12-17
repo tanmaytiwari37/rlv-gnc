@@ -15,18 +15,22 @@ missing env vars cause silent performance bugs or non-determinism.
 Key equations: N/A (environment check)
 """
 from __future__ import annotations
-import sys
-import os
-import platform
-import multiprocessing
-import numpy as np
-import numba
-from numba import njit
 
+import multiprocessing
+import os
+import sys
+
+import numpy as np
 from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes,
-    print_env_info, time_numba_jit, LOGS, ROOT
+    LOGS,
+    print_banner,
+    print_env_info,
+    print_fail_causes,
+    print_result,
+    print_warn,
+    time_numba_jit,
 )
+from numba import njit
 
 
 @njit(cache=True)

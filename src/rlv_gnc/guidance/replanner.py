@@ -4,11 +4,13 @@ Guidance Replanner
 Handles periodic re-planning for closed-loop guidance.
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
-from ..core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig, SimConfig
-from .lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
+from typing import Any
+
+import numpy as np
+
+from ..core.config import EnvironmentConfig, GuidanceConfig, VehicleConfig
+from .lcvx_3dof import LCvX3DOFConfig, solve_lcvx_3dof
 from .trajectory import Trajectory, TrajectoryPoint
 
 
@@ -63,7 +65,7 @@ class GuidanceReplanner:
             max_tilt_deg=guidance.max_tilt_deg,
         )
 
-        self.current_trajectory: Optional[Trajectory] = None
+        self.current_trajectory: Trajectory | None = None
         self.last_replan_time: float = -1e9
         self.solve_count: int = 0
 
@@ -102,7 +104,7 @@ class GuidanceReplanner:
         t_go = np.clip(t_go, self.config.min_time_to_go, self.config.max_time_to_go)
         return float(t_go)
 
-    def replan(self, current_time: float, nav_state: np.ndarray) -> Dict[str, Any]:
+    def replan(self, current_time: float, nav_state: np.ndarray) -> dict[str, Any]:
         """
         Perform replanning.
 
@@ -153,7 +155,7 @@ class GuidanceReplanner:
         mass = self.vehicle.mass_wet - mdot_est * current_time
         return max(mass, self.vehicle.mass_dry)
 
-    def get_reference(self, t: float) -> Optional[TrajectoryPoint]:
+    def get_reference(self, t: float) -> TrajectoryPoint | None:
         """
         Get reference trajectory point at time t.
 
@@ -173,6 +175,6 @@ class GuidanceReplanner:
 
         return self.current_trajectory.interpolate(t_rel)
 
-    def get_trajectory(self) -> Optional[Trajectory]:
+    def get_trajectory(self) -> Trajectory | None:
         """Get current reference trajectory."""
         return self.current_trajectory

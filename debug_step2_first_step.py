@@ -2,9 +2,10 @@
 Debug the first prediction step to find F/Phi bug
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 
 cfg = load_config()
 
@@ -62,7 +63,7 @@ b_a_pert = b_a0 - dx0[9:12]
 b_g_pert = b_g0 - dx0[12:15]
 state_pert = mekf_pert.initialize(r_pert, v_pert, q_pert, P0=P0_small.copy(), b_a=b_a_pert, b_g=b_g_pert)
 
-print(f"\n=== Before predict ===")
+print("\n=== Before predict ===")
 print(f"state_nom.r_I: {state_nom.r_I}")
 print(f"state_pert.r_I: {state_pert.r_I}")
 print(f"state_nom.v_I: {state_nom.v_I}")
@@ -79,13 +80,13 @@ a_hat_nom = a_meas - state_nom.b_a
 w_hat_nom = w_meas - state_nom.b_g
 C_hat_nom = quat_to_dcm(state_nom.q_IB)
 
-print(f"\n=== F matrix inputs ===")
+print("\n=== F matrix inputs ===")
 print(f"a_hat_nom: {a_hat_nom}")
 print(f"w_hat_nom: {w_hat_nom}")
 print(f"C_hat_nom:\n{C_hat_nom}")
 
 F = mekf_nom._build_F(C_hat_nom, a_hat_nom, w_hat_nom)
-print(f"\n=== F matrix ===")
+print("\n=== F matrix ===")
 print(f"F[0:3, 3:6] (dr/dv):\n{F[0:3, 3:6]}")
 print(f"F[3:6, 6:9] (dv/dtheta):\n{F[3:6, 6:9]}")
 print(f"F[3:6, 9:12] (dv/dba):\n{F[3:6, 9:12]}")
@@ -94,7 +95,7 @@ print(f"F[6:9, 12:15] (dtheta/dbg):\n{F[6:9, 12:15]}")
 
 Fdt = F * dt
 Phi_step = np.eye(15) + Fdt + 0.5 * (Fdt @ Fdt)
-print(f"\n=== Phi_step ===")
+print("\n=== Phi_step ===")
 print(f"Phi[0:3, 3:6]:\n{Phi_step[0:3, 3:6]}")
 print(f"Phi[3:6, 6:9]:\n{Phi_step[3:6, 6:9]}")
 print(f"Phi[3:6, 9:12]:\n{Phi_step[3:6, 9:12]}")
@@ -105,7 +106,7 @@ print(f"Phi[6:9, 12:15]:\n{Phi_step[6:9, 12:15]}")
 state_nom = mekf_nom.predict(state_nom, a_meas, w_meas, dt)
 state_pert = mekf_pert.predict(state_pert, a_meas, w_meas, dt)
 
-print(f"\n=== After 1 predict ===")
+print("\n=== After 1 predict ===")
 dr_actual = state_nom.r_I - state_pert.r_I
 dv_actual = state_nom.v_I - state_pert.v_I
 
@@ -122,21 +123,21 @@ dbg_actual = state_nom.b_g - state_pert.b_g
 actual_error = np.concatenate([dr_actual, dv_actual, dtheta_actual, dba_actual, dbg_actual])
 predicted_error = Phi_step @ dx0
 
-print(f"Actual error:")
+print("Actual error:")
 print(f"  dr: {dr_actual}")
 print(f"  dv: {dv_actual}")
 print(f"  dtheta: {dtheta_actual} (deg: {np.degrees(dtheta_actual)})")
 print(f"  dba: {dba_actual}")
 print(f"  dbg: {dbg_actual}")
 
-print(f"\nPredicted error (Phi * dx0):")
+print("\nPredicted error (Phi * dx0):")
 print(f"  dr: {predicted_error[0:3]}")
 print(f"  dv: {predicted_error[3:6]}")
 print(f"  dtheta: {predicted_error[6:9]} (deg: {np.degrees(predicted_error[6:9])})")
 print(f"  dba: {predicted_error[9:12]}")
 print(f"  dbg: {predicted_error[12:15]}")
 
-print(f"\nDifference (actual - predicted):")
+print("\nDifference (actual - predicted):")
 diff = actual_error - predicted_error
 print(f"  dr: {diff[0:3]}")
 print(f"  dv: {diff[3:6]}")
@@ -144,7 +145,7 @@ print(f"  dtheta: {diff[6:9]} (deg: {np.degrees(diff[6:9])})")
 print(f"  dba: {diff[9:12]}")
 print(f"  dbg: {diff[12:15]}")
 
-print(f"\nRelative difference per block:")
+print("\nRelative difference per block:")
 for name, sl in [('pos', slice(0,3)), ('vel', slice(3,6)), ('att', slice(6,9)), ('ba', slice(9,12)), ('bg', slice(12,15))]:
     act = actual_error[sl]
     pred = predicted_error[sl]
@@ -153,7 +154,7 @@ for name, sl in [('pos', slice(0,3)), ('vel', slice(3,6)), ('att', slice(6,9)), 
     print(f"  {name}: {rel:.4e}")
 
 # Also check the linearized velocity update
-print(f"\n=== Velocity update analysis ===")
+print("\n=== Velocity update analysis ===")
 # Nominal filter's velocity update:
 C_hat = quat_to_dcm(state_nom.q_IB)
 a_hat = a_meas - state_nom.b_a

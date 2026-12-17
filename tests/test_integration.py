@@ -4,15 +4,15 @@ Integration Tests for RLV GNC Simulator
 Tests the complete closed-loop simulation pipeline.
 """
 
-import numpy as np
 import pytest
+
 from rlv_gnc.core.config import load_config
+from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 from rlv_gnc.simulation.scheduler import (
     MultiRateScheduler,
     SchedulerConfig,
     run_closed_loop_simulation,
 )
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 
 
 class TestIntegration:

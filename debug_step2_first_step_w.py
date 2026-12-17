@@ -2,9 +2,10 @@
 Debug first step with non-zero angular velocity
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 
 cfg = load_config()
 
@@ -98,7 +99,7 @@ print(f"Predicted dtheta: {predicted_error[6:9]}")
 print(f"dx0[6:9]: {dx0[6:9]}")
 print(f"dx0[12:15]: {dx0[12:15]}")
 
-print(f"\nDifference:")
+print("\nDifference:")
 diff = actual_error - predicted_error
 print(f"  dtheta: {diff[6:9]}")
 
@@ -110,7 +111,7 @@ for name, sl in [('pos', slice(0,3)), ('vel', slice(3,6)), ('att', slice(6,9)), 
     print(f"  {name}: rel={rel:.4e}")
 
 # Also test the exact quaternion exponential
-print(f"\n=== Quaternion exponential check ===")
+print("\n=== Quaternion exponential check ===")
 # Exact rotation quaternion
 rot_vec = w_hat_nom * dt
 theta = np.linalg.norm(rot_vec)

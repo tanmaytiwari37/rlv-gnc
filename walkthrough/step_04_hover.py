@@ -18,22 +18,25 @@ Key equations:
 - Right-hand rule: positive gimbal about +y (pitch) -> nose rotates toward +z
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, print_result, print_warn, save_plot
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, load_config
-from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
-)
+from rlv_gnc.core.config import load_config
 from rlv_gnc.core.integrator import rk4_step_6dof
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
 from rlv_gnc.dynamics.actuators import create_actuators
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_exp
+from rlv_gnc.dynamics.atmosphere import create_atmosphere
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 
 
 def main() -> int:
@@ -72,7 +75,7 @@ def main() -> int:
     T_hover = mass * g
     # Throttle command maps to [thrust_min, thrust_max], so compute correctly
     throttle_hover = (T_hover - vehicle.thrust_min) / (vehicle.thrust_max - vehicle.thrust_min)
-    print(f"\n  1. Hover thrust calculation:")
+    print("\n  1. Hover thrust calculation:")
     print(f"    mass_wet = {mass:.1f} kg")
     print(f"    g = {g:.3f} m/s^2")
     print(f"    T_hover = {T_hover:.1f} N")
@@ -205,7 +208,7 @@ def main() -> int:
 
     final_omega = state[IDX_OMEGA]
     final_quat = state[IDX_QUAT]
-    print(f"    After 1s with pitch gimbal +0.01 rad:")
+    print("    After 1s with pitch gimbal +0.01 rad:")
     print(f"    omega = {final_omega} rad/s")
     print(f"    quat = {final_quat}")
 
@@ -248,7 +251,7 @@ def main() -> int:
         t += dt
 
     final_omega = state[IDX_OMEGA]
-    print(f"    After 1s with yaw gimbal +0.01 rad:")
+    print("    After 1s with yaw gimbal +0.01 rad:")
     print(f"    omega = {final_omega} rad/s")
     # Yaw gimbal (+z) -> torque about +y (pitch) -> positive pitch rate
     expected_pitch_rate_sign = 1.0  # positive
@@ -330,6 +333,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

@@ -5,11 +5,12 @@ Propagates the solution's thrust acceleration u with exact FOH formulas
 and asserts node residuals in position and velocity are < 1e-6
 (all intervals except the last, which uses ZOH).
 """
-import numpy as np
 from pathlib import Path
 
+import numpy as np
+
 from rlv_gnc.core.config import load_config
-from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
+from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 
 
 def test_lcvx_foh_discretization():

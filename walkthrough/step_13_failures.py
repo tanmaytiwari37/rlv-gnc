@@ -55,7 +55,7 @@ def run_case(name, cfg, **kwargs):
     speed = np.sqrt(result.v_vert**2 + result.v_horiz**2)
     passed = result.passed
 
-    print(f"\n--- TOUCHDOWN METRICS ---")
+    print("\n--- TOUCHDOWN METRICS ---")
     print(f"Contact time:     {result.contact_time:.3f} s")
     print(f"Vertical speed:   {result.v_vert:.3f} m/s")
     print(f"Horizontal speed: {result.v_horiz:.3f} m/s")
@@ -68,7 +68,7 @@ def run_case(name, cfg, **kwargs):
     # Nav estimation errors
     if result.nav_log is not None:
         max_pos_err, max_pos_3sig, max_vel_err, max_vel_3sig, _, _ = compute_nav_errors(result.nav_log)
-        print(f"\n--- MAX NAV ERRORS (during run) ---")
+        print("\n--- MAX NAV ERRORS (during run) ---")
         print(f"Max position error: {max_pos_err:.3f} m (3-sigma bound: {max_pos_3sig:.3f} m)")
         print(f"Max velocity error: {max_vel_err:.3f} m/s (3-sigma bound: {max_vel_3sig:.3f} m/s)")
 

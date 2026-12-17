@@ -5,7 +5,6 @@ Compare nav="truth" vs nav="mekf" for seed 0 and run 30-case dispersion study.
 """
 
 import numpy as np
-from scipy.stats import chi2
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.landing_sim import simulate_landing
@@ -54,7 +53,7 @@ def run_comparison():
         v_est = nav['v_est'][idx]
         q_est = nav['q_est'][idx]
 
-        from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul
+        from rlv_gnc.core.quaternion import quat_to_dcm
 
         pos_err = np.linalg.norm(r_true - r_est)
         vel_err = np.linalg.norm(v_true - v_est)
@@ -66,7 +65,7 @@ def run_comparison():
         cos_tilt = np.clip(np.dot(x_true, x_est), -1.0, 1.0)
         tilt_err = np.degrees(np.arccos(cos_tilt))
 
-        print(f"\n--- NAV ESTIMATION ERRORS AT TOUCHDOWN (seed 0) ---")
+        print("\n--- NAV ESTIMATION ERRORS AT TOUCHDOWN (seed 0) ---")
         print(f"Position error:  {pos_err:.3f} m")
         print(f"Velocity error:  {vel_err:.3f} m/s")
         print(f"Attitude error:  {tilt_err:.3f} deg")
@@ -76,7 +75,7 @@ def run_comparison():
         pos_1sig = np.sqrt(np.sum(P_diag[0:3]))
         vel_1sig = np.sqrt(np.sum(P_diag[3:6]))
         att_1sig = np.degrees(np.sqrt(np.sum(P_diag[6:9])))
-        print(f"\n1-sigma bounds at touchdown:")
+        print("\n1-sigma bounds at touchdown:")
         print(f"  Position: {pos_1sig:.3f} m")
         print(f"  Velocity: {vel_1sig:.3f} m/s")
         print(f"  Attitude: {att_1sig:.3f} deg")
@@ -108,7 +107,7 @@ def run_comparison():
     tilt_vals = [r.tilt for r in results]
     max_gimbal_vals = [r.max_gimbal for r in results]
 
-    print(f"\n--- STATISTICS (nav=mekf, 30 seeds) ---")
+    print("\n--- STATISTICS (nav=mekf, 30 seeds) ---")
     print(f"{'Metric':<20} {'Mean':>10} {'Std':>10} {'Min':>10} {'Max':>10}")
     print("-"*60)
     print(f"{'v_vert [m/s]':<20} {np.mean(v_vert_vals):>10.3f} {np.std(v_vert_vals):>10.3f} {np.min(v_vert_vals):>10.3f} {np.max(v_vert_vals):>10.3f}")
@@ -139,7 +138,7 @@ def run_comparison():
     tilt_t = [r.tilt for r in results_truth]
     max_gimbal_t = [r.max_gimbal for r in results_truth]
 
-    print(f"\n--- COMPARISON TABLE ---")
+    print("\n--- COMPARISON TABLE ---")
     print(f"{'Metric':<20} {'truth Mean':>12} {'mekf Mean':>12} {'Diff':>10}")
     print("-"*55)
     print(f"{'v_vert [m/s]':<20} {np.mean(v_vert_t):>12.3f} {np.mean(v_vert_vals):>12.3f} {np.mean(v_vert_vals)-np.mean(v_vert_t):>+10.3f}")

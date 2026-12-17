@@ -7,11 +7,12 @@ Outer loop PD with bandwidth-derived gains (omega_outer=0.2, zeta_outer=0.8).
 No filters, no reference governor.
 """
 from __future__ import annotations
-import sys
+
 import os
+import sys
 
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation import simulate_landing, print_1hz_table, print_detailed_log
+from rlv_gnc.simulation import print_1hz_table, print_detailed_log, simulate_landing
 
 
 def main() -> int:
@@ -35,7 +36,7 @@ def main() -> int:
     # Touchdown metrics
     print("-"*130)
     print(f"\nTouchdown: speed={np.linalg.norm([result.v_vert, result.v_horiz]):.2f} m/s  horiz_err={result.horiz_err:.2f} m  tilt={result.tilt:.2f} deg")
-    print(f"PASS" if result.passed else "FAIL")
+    print("PASS" if result.passed else "FAIL")
     return 0 if result.passed else 1
 
 

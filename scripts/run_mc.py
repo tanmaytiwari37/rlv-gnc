@@ -15,27 +15,24 @@ Per-run metrics saved:
 """
 
 from __future__ import annotations
-import sys
-import os
-import json
-import time
+
 import argparse
-import numpy as np
+import json
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Any
+
+import numpy as np
 
 # Ensure src is in path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing, SimulationResult
-from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKFState
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize
-from rlv_gnc.dynamics.rigid_body_6dof import IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
-from scipy.stats import chi2
 
+from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_mul
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 # Dispersion definitions matching step_10b_dispersions.py (1-sigma values)
 DISPERSIONS = {
@@ -52,11 +49,11 @@ DISPERSIONS = {
 }
 
 
-def load_existing_results(output_file: Path) -> Dict[int, Dict]:
+def load_existing_results(output_file: Path) -> dict[int, dict]:
     """Load already-completed seeds from JSONL file."""
     completed = {}
     if output_file.exists():
-        with open(output_file, "r") as f:
+        with open(output_file) as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -68,7 +65,7 @@ def load_existing_results(output_file: Path) -> Dict[int, Dict]:
     return completed
 
 
-def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any]:
+def run_single_mc(seed: int, config_path: str | None = None) -> dict[str, Any]:
     """
     Run a single Monte Carlo case with given seed.
 
@@ -300,7 +297,7 @@ def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any
     }
 
 
-def print_summary(results: List[Dict], n_total: int):
+def print_summary(results: list[dict], n_total: int):
     """Print final Monte Carlo summary statistics."""
     if not results:
         print("No results to summarize.")
@@ -340,7 +337,7 @@ def print_summary(results: List[Dict], n_total: int):
     # Mean NEES
     nees_vals = [r.get("mean_nees", 0) for r in results if "mean_nees" in r and r["mean_nees"] > 0]
     if nees_vals:
-        print(f"\nMean NEES (t>=5s, 9 dof):")
+        print("\nMean NEES (t>=5s, 9 dof):")
         print(f"  Mean:   {np.mean(nees_vals):.3f}")
         print(f"  Std:    {np.std(nees_vals):.3f}")
         print(f"  Min:    {np.min(nees_vals):.3f}")
@@ -377,7 +374,7 @@ def print_summary(results: List[Dict], n_total: int):
     # Wall time stats
     wall_times = [r.get("wall_time", 0) for r in results if "wall_time" in r]
     if wall_times:
-        print(f"\nWall time per run:")
+        print("\nWall time per run:")
         print(f"  Mean:   {np.mean(wall_times):.1f} s")
         print(f"  Std:    {np.std(wall_times):.1f} s")
         print(f"  Min:    {np.min(wall_times):.1f} s")

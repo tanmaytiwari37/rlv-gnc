@@ -2,7 +2,8 @@
 Cascaded TV-LQR Controller for 6-DOF RLV Landing
 
 Architecture:
-- Outer loop (PID): Position/Velocity control (6 states) -> desired NET acceleration correction in inertial frame
+- Outer loop (PID): Position/Velocity control (6 states)
+  -> desired NET acceleration correction in inertial frame
   Gains derived from triple pole at ω_outer:
     Kp = 3*ω_outer^2, Kv = 3*ω_outer, Ki = ω_outer^3
   a_corr = -Kp * pos_err - Kv * vel_err - Ki * ∫pos_err dt
@@ -20,31 +21,24 @@ Frames:
 """
 
 import logging
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional, List
-from ..core.config import VehicleConfig, ControlConfig, SimConfig
+
+import numpy as np
+
+from ..core.config import ControlConfig, SimConfig, VehicleConfig
 from ..core.quaternion import (
-    quat_mul,
-    quat_conj,
-    quat_to_dcm,
-    quat_normalize,
-    quat_error,
-    quat_log,
     quat_between_vectors,
+    quat_to_dcm,
 )
-from ..guidance.trajectory import Trajectory, TrajectoryPoint
 from ..dynamics.rigid_body_6dof import (
-    State6DOF,
-    IDX_POS,
-    IDX_VEL,
-    IDX_QUAT,
-    IDX_OMEGA,
     IDX_MASS,
-    compute_mass,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
     compute_inertia,
 )
-
+from ..guidance.trajectory import Trajectory
 
 logger = logging.getLogger(__name__)
 
@@ -164,11 +158,27 @@ class CascadeController:
 
         if config.verbose:
             print(f"  Outer loop horizontal: omega_outer={self.omega_outer:.3f} rad/s")
-            print(f"  Derived gains (triple pole): Kp={self.Kp_horiz:.4f} s^-2, Kv={self.Kv_horiz:.4f} s^-1, Ki={self.Ki_horiz:.6f} s^-3")
+            print(
+                f"  Derived gains (triple pole): "
+                f"Kp={self.Kp_horiz:.4f} s^-2, "
+                f"Kv={self.Kv_horiz:.4f} s^-1, "
+                f"Ki={self.Ki_horiz:.6f} s^-3"
+            )
             print(f"  Outer loop vertical: omega_v={self.omega_v:.3f} rad/s")
-            print(f"  Derived gains (triple pole): Kp_v={self.Kp_vert:.4f} s^-2, Kd_v={self.Kd_vert:.4f} s^-1, Ki_v={self.Ki_vert:.6f} s^-3")
-            print(f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, zeta_inner={self.zeta_inner:.3f}")
-            print(f"  Separation ratio: {self.omega_inner / self.omega_outer:.1f}x (need >= 3)")
+            print(
+                f"  Derived gains (triple pole): "
+                f"Kp_v={self.Kp_vert:.4f} s^-2, "
+                f"Kd_v={self.Kd_vert:.4f} s^-1, "
+                f"Ki_v={self.Ki_vert:.6f} s^-3"
+            )
+            print(
+                f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, "
+                f"zeta_inner={self.zeta_inner:.3f}"
+            )
+            print(
+                f"  Separation ratio: "
+                f"{self.omega_inner / self.omega_outer:.1f}x (need >= 3)"
+            )
 
         # Gimbal rate limit (rad/s) - matches actuator
         self.gimbal_rate_max = np.radians(config.gimbal_rate_max_deg_s)
@@ -183,13 +193,13 @@ class CascadeController:
         self.k_iv = config.k_iv
 
         # Reference trajectory
-        self.reference_trajectory: Optional[Trajectory] = None
+        self.reference_trajectory: Trajectory | None = None
 
         # Previous gimbal command for rate limiting
-        self.gimbal_cmd_prev: Optional[np.ndarray] = None
+        self.gimbal_cmd_prev: np.ndarray | None = None
 
         # Last computed q_des for logging
-        self.last_q_des: Optional[np.ndarray] = None
+        self.last_q_des: np.ndarray | None = None
 
         # Integral state (3 axes, position/velocity error integral)
         # [0] = vertical (velocity integral in terminal, position integral in normal)
@@ -234,7 +244,7 @@ class CascadeController:
         # --- TERMINAL DESCENT MODE ---
         # Check if we should switch to terminal mode:
         # - Time past reference trajectory end (remove 5m altitude trigger; keep altitude <= 0 as contact)
-        altitude = nav_state[IDX_POS][0]  # UEN: x = up
+        _altitude = nav_state[IDX_POS][0]  # UEN: x = up (unused, kept for documentation)
         t_final = self.reference_trajectory.time[-1] if len(self.reference_trajectory.time) > 0 else 0.0
         terminal_mode = (current_time > t_final)  # Only time-based trigger; altitude <= 0 handled by sim loop
 
@@ -288,8 +298,13 @@ class CascadeController:
 
             # Thrust command saturation detection for conditional integration (vertical)
             # Thrust command in [0, 1] - check if it would saturate
-            thrust_cmd_pre = (thrust_accel_vert_cur * mass_curr - self.vehicle.thrust_min) / (self.vehicle.thrust_max - self.vehicle.thrust_min)
-            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (thrust_cmd_pre >= 1.0 - 1e-6)
+            thrust_cmd_pre = (
+                (thrust_accel_vert_cur * mass_curr - self.vehicle.thrust_min)
+                / (self.vehicle.thrust_max - self.vehicle.thrust_min)
+            )
+            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (
+                thrust_cmd_pre >= 1.0 - 1e-6
+            )
 
             # --- Horizontal: outer-loop PID (position + velocity + integral) ---
             # Anti-windup: don't integrate if thrust clipped OR q_des tilt clamp active
@@ -325,11 +340,15 @@ class CascadeController:
             # Horizontal: |Ki_h * ∫e| <= 1.0 m/s^2
             vert_contrib = self.Ki_vert * self.integral_pos_err[0]
             if abs(vert_contrib) > self.integral_clamp_vert:
-                self.integral_pos_err[0] = np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+                self.integral_pos_err[0] = (
+                    np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+                )
             for i in range(1, 3):
                 horiz_contrib = self.Ki_horiz * self.integral_pos_err[i]
                 if abs(horiz_contrib) > self.integral_clamp_horiz:
-                    self.integral_pos_err[i] = np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
+                    self.integral_pos_err[i] = (
+                        np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
+                    )
 
             # Desired attitude: align body x-axis with thrust direction
             thrust_dir_des_I = thrust_accel_des_I / (np.linalg.norm(thrust_accel_des_I) + 1e-12)
@@ -386,7 +405,7 @@ class CascadeController:
 
             # Reference NET acceleration in inertial frame (thrust_accel + gravity)
             g_vec = np.array([-9.81, 0.0, 0.0])
-            a_ref_I = thrust_accel_ref_I + g_vec
+            _ = thrust_accel_ref_I + g_vec
 
             # Anti-windup detection: check if thrust will be clipped or q_des tilt clamp active
             # We'll compute preliminary desired accel to detect saturation
@@ -426,8 +445,13 @@ class CascadeController:
             # Thrust command saturation detection for conditional integration (vertical)
             # Compute preliminary vertical thrust command
             thrust_accel_vert_pre = thrust_accel_ref_I[0] + (C_IB_ref @ a_corr_no_int)[0]
-            thrust_cmd_pre = (thrust_accel_vert_pre * mass_curr - self.vehicle.thrust_min) / (self.vehicle.thrust_max - self.vehicle.thrust_min)
-            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (thrust_cmd_pre >= 1.0 - 1e-6)
+            thrust_cmd_pre = (
+                (thrust_accel_vert_pre * mass_curr - self.vehicle.thrust_min)
+                / (self.vehicle.thrust_max - self.vehicle.thrust_min)
+            )
+            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (
+                thrust_cmd_pre >= 1.0 - 1e-6
+            )
 
             # Anti-windup: don't integrate if thrust clipped OR q_des tilt clamp active
             # Conditional integration: freeze vertical integrator while throttle command saturated at 0 or 1
@@ -441,17 +465,24 @@ class CascadeController:
             # Horizontal: |Ki_h * ∫e| <= 1.0 m/s^2
             vert_contrib = self.Ki_vert * self.integral_pos_err[0]
             if abs(vert_contrib) > self.integral_clamp_vert:
-                self.integral_pos_err[0] = np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+                self.integral_pos_err[0] = (
+                    np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+                )
             for i in range(1, 3):
                 horiz_contrib = self.Ki_horiz * self.integral_pos_err[i]
                 if abs(horiz_contrib) > self.integral_clamp_horiz:
-                    self.integral_pos_err[i] = np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
+                    self.integral_pos_err[i] = (
+                        np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
+                    )
 
             # Full PID correction with integral (separate gains for vertical/horizontal)
             a_cmd_correction = np.array([
-                -self.Kp_vert * r_err[0] - self.Kd_vert * v_err[0] - self.Ki_vert * self.integral_pos_err[0],
-                -self.Kp_horiz * r_err[1] - self.Kv_horiz * v_err[1] - self.Ki_horiz * self.integral_pos_err[1],
-                -self.Kp_horiz * r_err[2] - self.Kv_horiz * v_err[2] - self.Ki_horiz * self.integral_pos_err[2],
+                -self.Kp_vert * r_err[0] - self.Kd_vert * v_err[0]
+                - self.Ki_vert * self.integral_pos_err[0],
+                -self.Kp_horiz * r_err[1] - self.Kv_horiz * v_err[1]
+                - self.Ki_horiz * self.integral_pos_err[1],
+                -self.Kp_horiz * r_err[2] - self.Kv_horiz * v_err[2]
+                - self.Ki_horiz * self.integral_pos_err[2],
             ])
 
             # Transform correction to reference body frame for anti-windup
@@ -476,8 +507,8 @@ class CascadeController:
             # Apply correction to get desired thrust acceleration
             thrust_accel_des_I = thrust_accel_ref_I + a_cmd_correction
 
-            # Desired NET acceleration (for reference)
-            a_des_I = thrust_accel_des_I + g_vec
+            # Desired NET acceleration (for reference) - unused, computed for clarity
+            _ = thrust_accel_des_I + g_vec
 
             # --- INNER LOOP: q_des Tracking ---
             thrust_accel_des_mag = np.linalg.norm(thrust_accel_des_I)
@@ -537,17 +568,17 @@ class CascadeController:
 
         # Compute inner-loop gains per-call from current mass/inertia
         # mass_curr already defined earlier for outer loop
-        I = compute_inertia(mass_curr, self.vehicle.mass_wet, self.vehicle.mass_dry,
+        J = compute_inertia(mass_curr, self.vehicle.mass_wet, self.vehicle.mass_dry,
                             np.array(self.vehicle.inertia_wet), np.array(self.vehicle.inertia_dry))
-        l = -self.engine_offset[0]  # 10 m
+        moment_arm = -self.engine_offset[0]  # 10 m
         # Use ACTUAL vehicle mass for thrust magnitude from desired acceleration
         thrust_mag_des = np.linalg.norm(thrust_accel_des_I) * mass_curr
         thrust_mag_des = np.clip(thrust_mag_des, self.vehicle.thrust_min, self.vehicle.thrust_max)
         T_cmd = thrust_mag_des
 
-        # Effective angular acceleration per gimbal radian: a_eff = l * T / J
-        a_eff_pitch = l * T_cmd / I[1]  # J_y (pitch)
-        a_eff_yaw = l * T_cmd / I[2]    # J_z (yaw)
+        # Effective angular acceleration per gimbal radian: a_eff = moment_arm * T / J
+        a_eff_pitch = moment_arm * T_cmd / J[1]  # J_y (pitch)
+        a_eff_yaw = moment_arm * T_cmd / J[2]    # J_z (yaw)
 
         # Gains to achieve target omega_inner, zeta_inner
         Kp_pitch = self.omega_inner ** 2 / a_eff_pitch
@@ -565,8 +596,14 @@ class CascadeController:
         #   M = r × T = [0, +10*T*δy, -10*T*δx]
         #   → δy (gimbal_y, index 1) controls pitch (My): +δy → +My (pitch UP)
         #   → δx (gimbal_x, index 0) controls yaw (Mz): +δx → -Mz (yaw LEFT)
-        gimbal_fb_y_raw =  +Kp_pitch * att_err_body[1] + Kd_pitch * (blend * omega_err_body[1] - (1.0 - blend) * omega_curr[1])
-        gimbal_fb_x_raw =  -Kp_yaw * att_err_body[2] - Kd_yaw * (blend * omega_err_body[2] - (1.0 - blend) * omega_curr[2])
+        gimbal_fb_y_raw = (
+            +Kp_pitch * att_err_body[1]
+            + Kd_pitch * (blend * omega_err_body[1] - (1.0 - blend) * omega_curr[1])
+        )
+        gimbal_fb_x_raw = (
+            -Kp_yaw * att_err_body[2]
+            - Kd_yaw * (blend * omega_err_body[2] - (1.0 - blend) * omega_curr[2])
+        )
 
         # Anti-windup: limit feedback to full gimbal authority
         gimbal_fb_max = np.radians(self.vehicle.gimbal_max_deg)
@@ -656,9 +693,9 @@ class CascadeController:
         return thrust_cmd, gimbal_cmd
 
 
-def solve_riccati_backward(A_seq: List[np.ndarray], B_seq: List[np.ndarray],
+def solve_riccati_backward(A_seq: list[np.ndarray], B_seq: list[np.ndarray],
                            Q: np.ndarray, R: np.ndarray,
-                           P_terminal: np.ndarray = None) -> List[np.ndarray]:
+                           P_terminal: np.ndarray = None) -> list[np.ndarray]:
     """
     Solve discrete-time Riccati equation backward in time.
 
@@ -673,7 +710,7 @@ def solve_riccati_backward(A_seq: List[np.ndarray], B_seq: List[np.ndarray],
         List of gain matrices K[k] for k=0..N-2
     """
     N = len(A_seq) + 1
-    nx = Q.shape[0]
+    _ = Q.shape[0]
 
     if P_terminal is None:
         P_next = Q.copy()

@@ -5,19 +5,19 @@ Unit tests for 3-DOF LCvx guidance.
 import numpy as np
 import pytest
 
+from rlv_gnc.core.config import EnvironmentConfig, GuidanceConfig, VehicleConfig
 from rlv_gnc.guidance.lcvx_3dof import (
     LCvX3DOF,
     LCvX3DOFConfig,
     solve_lcvx_3dof,
 )
+from rlv_gnc.guidance.replanner import GuidanceReplanner, ReplanConfig
 from rlv_gnc.guidance.scvx_6dof import (
     SCvX6DOF,
     SCvX6DOFConfig,
     solve_scvx_6dof,
 )
 from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
-from rlv_gnc.guidance.replanner import GuidanceReplanner, ReplanConfig
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig, load_config
 
 
 class TestLCvX3DOF:

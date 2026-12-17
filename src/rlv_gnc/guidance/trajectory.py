@@ -4,10 +4,11 @@ Trajectory Representation for Guidance
 Provides classes for representing and manipulating reference trajectories.
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional
-from ..core.quaternion import quat_to_dcm, quat_between_vectors
+
+import numpy as np
+
+from ..core.quaternion import quat_between_vectors, quat_to_dcm
 
 
 @dataclass
@@ -106,7 +107,7 @@ class Trajectory:
         velocity = result['velocity']
         mass = result['mass']
         thrust_vec = result['thrust']       # (3, N_intervals) thrust vector in inertial frame
-        thrust_mag = result['thrust_mag']   # (N_intervals,) thrust magnitude
+        _ = result['thrust_mag']            # (N_intervals,) thrust magnitude (unused)
         thrust_accel = result['thrust_accel']  # (3, N_intervals) thrust acceleration
 
         # Number of LCvX intervals (not nodes)
@@ -192,7 +193,10 @@ class Trajectory:
         omega_des_d = np.hstack([omega_des_d, omega_final])
         gimbal_des_d = np.hstack([gimbal_des_d, gimbal_final])
 
-        return cls(t_dense, pos_d, vel_d, q_ref_d, omega_des_d, thrust_mag_d, gimbal_des_d, mass_d, t_f=t_final)
+        return cls(
+            t_dense, pos_d, vel_d, q_ref_d, omega_des_d,
+            thrust_mag_d, gimbal_des_d, mass_d, t_f=t_final
+        )
 
     def interpolate(self, t: float) -> TrajectoryPoint:
         """Interpolate trajectory at time t.
@@ -265,13 +269,18 @@ class Trajectory:
 
     def get_point(self, idx: int) -> TrajectoryPoint:
         """Get trajectory point at index."""
+        thrust_val = (
+            self.thrust[idx]
+            if np.isscalar(self.thrust) or self.thrust.ndim == 0
+            else self.thrust[idx]
+        )
         return TrajectoryPoint(
             t=self.time[idx],
             r_I=self.position[:, idx],
             v_I=self.velocity[:, idx],
             q_IB=self.quaternion[:, idx],
             omega_B=self.omega[:, idx],
-            thrust=self.thrust[idx] if np.isscalar(self.thrust) or self.thrust.ndim == 0 else self.thrust[idx],
+            thrust=thrust_val,
             gimbal=self.gimbal[:, idx],
             mass=self.mass[idx]
         )

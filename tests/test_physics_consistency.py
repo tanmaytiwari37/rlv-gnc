@@ -7,17 +7,14 @@ to the reference Python implementation for the same inputs.
 
 import numpy as np
 import pytest
+
+from rlv_gnc.core.config import EnvironmentConfig, VehicleConfig
 from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_QUAT,
+    make_initial_state,
     rigid_body_ode,
     rigid_body_ode_numba,
-    make_initial_state,
-    IDX_POS,
-    IDX_VEL,
-    IDX_QUAT,
-    IDX_OMEGA,
-    IDX_MASS,
 )
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig
 
 
 def pack_vehicle_data(vehicle: VehicleConfig) -> tuple:

@@ -2,12 +2,12 @@
 Turn on one noise source at a time and report block NEES for each.
 """
 import numpy as np
-from scipy.stats import chi2
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)

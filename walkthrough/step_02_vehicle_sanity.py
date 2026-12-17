@@ -19,12 +19,12 @@ Key equations:
 - Minimum fuel (hover): m_prop = (m_dry * g * t) / (Isp * g0)  (rough)
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, G0, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import G0, print_banner, print_fail_causes, print_result, print_warn, save_plot
+
 from rlv_gnc.core.config import load_config
 
 
@@ -148,7 +148,7 @@ def main() -> int:
     print(f"    Initial altitude: {init_alt:.1f} m")
     print(f"    Initial velocity: {init_vel} m/s (|v|={v0_mag:.1f})")
     print(f"    Free-fall impact speed: {v_impact:.1f} m/s")
-    print(f"    (Simulation crashes at ~137 m/s, close to this)")
+    print("    (Simulation crashes at ~137 m/s, close to this)")
 
     # --- 5. Minimum fuel estimate ---
     print("\n  5. Minimum Fuel Estimate (constant deceleration to zero):")
@@ -205,9 +205,8 @@ def main() -> int:
     print("      Actuator model: gimbal [rad] -> angle [rad]")
 
     # Check the code path
-    from rlv_gnc.dynamics.actuators import ActuatorModel, create_actuators
     from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
-    from rlv_gnc.core.config import VehicleConfig, ControlConfig, SimConfig, EnvironmentConfig
+    from rlv_gnc.dynamics.actuators import create_actuators
 
     vehicle = v  # Already a VehicleConfig
     actuators = create_actuators(vehicle)
@@ -222,8 +221,8 @@ def main() -> int:
     sim_cfg = sim  # Already a SimConfig
     tvlqr = TVLQR(tvlqr_cfg, vehicle, control_cfg, sim_cfg)
 
-    print(f"\n    TV-LQR computes: thrust_cmd (throttle frac [0-1]), gimbal_cmd [rad]")
-    print(f"    Dynamics expects: control_input = [throttle_frac, gimbal_x, gimbal_y, gimbal_z]")
+    print("\n    TV-LQR computes: thrust_cmd (throttle frac [0-1]), gimbal_cmd [rad]")
+    print("    Dynamics expects: control_input = [throttle_frac, gimbal_x, gimbal_y, gimbal_z]")
 
     # Check guidance replanner output units
     from rlv_gnc.guidance.replanner import GuidanceReplanner, ReplanConfig
@@ -238,8 +237,8 @@ def main() -> int:
         virtual_control_weight=virtual_control_weight,
     )
     replanner = GuidanceReplanner(replan_cfg, vehicle, e, g)
-    print(f"\n    Replanner outputs trajectory with: thrust [N], gimbal [rad]")
-    print(f"    Controller converts: thrust [N] -> throttle_frac = thrust / thrust_max")
+    print("\n    Replanner outputs trajectory with: thrust [N], gimbal [rad]")
+    print("    Controller converts: thrust [N] -> throttle_frac = thrust / thrust_max")
 
     # Unit consistency check
     thrust_unit_ok = True  # replanner: N, controller: /thrust_max -> frac, dynamics: *thrust_max -> N
@@ -299,6 +298,7 @@ def main() -> int:
 
 # Need matplotlib for plot
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

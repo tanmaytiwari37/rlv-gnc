@@ -5,18 +5,21 @@ Provides: banner printing, PASS/FAIL/WARN reporting, matplotlib Agg backend setu
 path management, and common imports.
 """
 from __future__ import annotations
-import sys
+
 import os
-import subprocess
 import platform
+import subprocess
+import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
+
 import numpy as np
 
 # Ensure matplotlib uses non-interactive backend (must be before pyplot import)
 os.environ.setdefault("MPLBACKEND", "Agg")
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
@@ -200,9 +203,9 @@ def get_git_info() -> dict[str, str]:
 
 def print_env_info() -> None:
     """Print Python, key packages, and environment info."""
-    import numba
-    import cvxpy
     import clarabel
+    import cvxpy
+    import numba
     import scipy
 
     print(f"  Python: {sys.version.split()[0]}")

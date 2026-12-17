@@ -5,16 +5,19 @@ Re-runs specific seeds using the run_mc worker and prints summary row + full 1 H
 """
 
 from __future__ import annotations
+
 import sys
-import numpy as np
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
 
 from run_mc import run_single_mc
-from rlv_gnc.simulation.landing_sim import simulate_landing, print_1hz_table
+
 from rlv_gnc.core.config import load_config
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 
 def run_seed_with_table(seed: int, cfg=None) -> dict:
@@ -35,9 +38,10 @@ def run_seed_with_table(seed: int, cfg=None) -> dict:
     np.random.seed(seed)
 
     from run_mc import DISPERSIONS
+
+    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
     from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
     from rlv_gnc.guidance.trajectory import Trajectory
-    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 
     vehicle = cfg.vehicle
     env = cfg.environment

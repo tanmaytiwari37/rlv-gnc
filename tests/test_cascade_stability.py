@@ -11,12 +11,14 @@ Linearized cascade:
 
 Combined: 6th order system per axis
 """
-import numpy as np
 import sys
+
+import numpy as np
+
 sys.path.insert(0, 'src')
 
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, ControlConfig, SimConfig, load_config
-from rlv_gnc.control.cascade import CascadeController, CascadeConfig
+from rlv_gnc.control.cascade import CascadeConfig, CascadeController
+from rlv_gnc.core.config import load_config
 
 
 def build_linearized_cascade_matrix(omega_outer, Kp_gimbal, Kd_gimbal,
@@ -177,7 +179,7 @@ def test_constant_disturbance_rejection():
         print(f"Without integrator (Ki=0): steady-state pos_err = {pos_err_no:.6f} m")
     except np.linalg.LinAlgError:
         pos_err_no = float('inf')
-        print(f"Without integrator (Ki=0): matrix singular")
+        print("Without integrator (Ki=0): matrix singular")
 
     # With integrator, steady-state position error should be ~0
     # Without integrator, it should be ≈ d/Kp = 0.25 / 0.12 ≈ 2.08 m

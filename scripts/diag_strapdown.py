@@ -10,15 +10,24 @@ F. Oracle IMU: at each plant substep, call rigid_body_ode on TRUE state and form
 G. Compare sensors.py f_B to oracle f_B at t = 0, 5, 10, 20 s (print both vectors).
 """
 
-import numpy as np
-import yaml
 import tempfile
 
-from rlv_gnc.core.config import load_config, SensorConfig
+import numpy as np
+import yaml
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_MASS,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
+from rlv_gnc.navigation.sensors import SensorSuite
 from rlv_gnc.simulation import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite, IMUMeasurement
-from rlv_gnc.core.quaternion import quat_mul, quat_to_dcm, quat_normalize, quat_exp
-from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS, make_initial_state
 
 
 def strapdown_ode(state, f_B, omega_B, g_I):
@@ -55,7 +64,7 @@ def rk4_step(state, f_B, omega_B, g_I, dt):
 
 def main():
     # Load config and create a version with 500 Hz truth log (dt_nav = 0.002)
-    with open("configs/vehicle.yaml", "r") as f:
+    with open("configs/vehicle.yaml") as f:
         config_dict = yaml.safe_load(f)
     config_dict["sim"]["dt_nav"] = 0.002  # 500 Hz truth log
 
@@ -208,11 +217,11 @@ def main():
     # Let's instead simulate again with detailed logging to get thrust/gimbal at each plant step.
 
     # Alternative: run a shorter simulation with logging to get the oracle
-    from rlv_gnc.dynamics.atmosphere import create_atmosphere
-    from rlv_gnc.dynamics.actuators import create_actuators
+    from rlv_gnc.control.cascade import CascadeConfig, CascadeController
     from rlv_gnc.core.integrator import rk4_step_6dof
-    from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
-    from rlv_gnc.control.cascade import CascadeController, CascadeConfig
+    from rlv_gnc.dynamics.actuators import create_actuators
+    from rlv_gnc.dynamics.atmosphere import create_atmosphere
+    from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
     from rlv_gnc.guidance.trajectory import Trajectory
 
     # Build LCvX trajectory
@@ -252,7 +261,6 @@ def main():
     ctrl = CascadeController(cascade_cfg, vehicle, cfg.control, cfg.sim)
     ctrl.set_reference_trajectory(ref)
 
-    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 
     # Initial state
     rp0 = ref.interpolate(0.0)
@@ -375,7 +383,6 @@ def main():
     q_oracle = np.array(q_oracle)
 
     # Interpolate oracle strapdown to truth log times for comparison
-    from scipy.interpolate import interp1d
 
     # We need to compare at the truth log times
     # For position/velocity, use linear interpolation
@@ -509,9 +516,9 @@ def main():
     print(f"Oracle strapdown max pos error:   {np.max(pos_errors):.6e} m")
     print(f"Oracle strapdown max vel error:   {np.max(vel_errors):.6e} m/s")
     print(f"Oracle strapdown max att error:   {np.max(att_errors):.6e} deg")
-    print(f"\nIf oracle errors are tiny but original strapdown has errors,")
-    print(f"the bug is in sensors.py IMU computation.")
-    print(f"\nIf oracle errors are also large, the bug is in the ODE/integration.")
+    print("\nIf oracle errors are tiny but original strapdown has errors,")
+    print("the bug is in sensors.py IMU computation.")
+    print("\nIf oracle errors are also large, the bug is in the ODE/integration.")
 
 
 if __name__ == "__main__":

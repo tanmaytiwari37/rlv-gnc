@@ -4,11 +4,12 @@ Zero-noise test matching the FIX 1 logic:
 - Loop over imu_meas[1:] (filter starts at truth_log t[0] == imu_meas[0].t)
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 # Load config
 cfg = load_config()
@@ -179,7 +180,7 @@ for i, imu in enumerate(imu_meas[1:]):
         print(f"  dv = {dv}")
         print(f"  dtheta = {dtheta}")
 
-print(f"\nMaximum errors over full trajectory:")
+print("\nMaximum errors over full trajectory:")
 print(f"  max_pos_err = {max_pos_err:.2e}")
 print(f"  max_vel_err = {max_vel_err:.2e}")
 print(f"  max_att_err = {np.degrees(max_att_err):.2e} deg")

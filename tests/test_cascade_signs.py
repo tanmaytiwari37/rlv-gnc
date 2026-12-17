@@ -19,12 +19,18 @@ from pathlib import Path
 
 import numpy as np
 
+from rlv_gnc.control.cascade import CascadeConfig, CascadeController
 from rlv_gnc.core.config import load_config
-from rlv_gnc.control.cascade import CascadeController, CascadeConfig
-from rlv_gnc.guidance.trajectory import Trajectory
 from rlv_gnc.dynamics.rigid_body_6dof import (
-    rigid_body_ode, compute_inertia, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS,
+    IDX_MASS,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    compute_inertia,
+    rigid_body_ode,
 )
+from rlv_gnc.guidance.trajectory import Trajectory
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs" / "vehicle.yaml"
 MASS = 18000.0          # representative mass during the landing burn [kg]

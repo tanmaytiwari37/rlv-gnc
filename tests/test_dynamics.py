@@ -5,27 +5,25 @@ Unit tests for 6-DOF dynamics, atmosphere, and actuators.
 import numpy as np
 import pytest
 
-from rlv_gnc.dynamics.rigid_body_6dof import (
-    State6DOF,
-    rigid_body_ode,
-    rigid_body_ode_numba,
-    rigid_body_ode_generic,
-    make_initial_state,
-    cross_product,
-    skew_symmetric,
+from rlv_gnc.core.config import EnvironmentConfig, VehicleConfig
+from rlv_gnc.dynamics.actuators import (
+    ActuatorModel,
+    gimbal_dynamics,
+    throttle_dynamics,
 )
 from rlv_gnc.dynamics.atmosphere import (
-    density,
-    pressure,
-    winds,
     AtmosphereModel,
+    density,
+    winds,
 )
-from rlv_gnc.dynamics.actuators import (
-    throttle_dynamics,
-    gimbal_dynamics,
-    ActuatorModel,
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    State6DOF,
+    cross_product,
+    make_initial_state,
+    rigid_body_ode_generic,
+    rigid_body_ode_numba,
+    skew_symmetric,
 )
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, load_config
 
 
 class TestCrossProduct:

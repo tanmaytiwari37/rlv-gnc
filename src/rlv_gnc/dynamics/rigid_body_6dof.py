@@ -35,13 +35,11 @@ except ImportError:
         return wrapper
     nb = type("nb", (), {"njit": njit})()
 
+from ..core.config import EnvironmentConfig, VehicleConfig
 from ..core.quaternion import (
-    quat_mul,
-    quat_to_dcm,
     quat_normalize,
+    quat_to_dcm,
 )
-from ..core.config import VehicleConfig, EnvironmentConfig
-
 
 # State indices for readability (14 states with mass)
 IDX_POS = slice(0, 3)      # r_I
@@ -131,7 +129,7 @@ def rigid_body_ode(state: np.ndarray, control: np.ndarray,
         xdot: [v_I(3), a_I(3), qdot(4), ωdot_B(3), mdot(1)] - 14 states
     """
     # Extract state
-    r_I = state[IDX_POS]
+    _r_I = state[IDX_POS]
     v_I = state[IDX_VEL]
     q = state[IDX_QUAT]
     omega_B = state[IDX_OMEGA]
@@ -267,8 +265,8 @@ def rigid_body_ode_numba(state: np.ndarray, control: np.ndarray,
     mass_wet = vehicle_data[0]
     mass_dry = vehicle_data[1]
     Isp = vehicle_data[2]
-    thrust_max = vehicle_data[3]
-    thrust_min = vehicle_data[4]
+    _ = vehicle_data[3]  # thrust_max (unused)
+    _ = vehicle_data[4]  # thrust_min (unused)
     engine_offset = vehicle_data[5]
     inertia_wet = vehicle_data[6]
     inertia_dry = vehicle_data[7]
@@ -282,7 +280,7 @@ def rigid_body_ode_numba(state: np.ndarray, control: np.ndarray,
     g0 = 9.80665
 
     # Extract state (14 states: r_I[3], v_I[3], q[4], omega_B[3], mass[1])
-    r_I = state[0:3]
+    _ = state[0:3]
     v_I = state[3:6]
     q = state[6:10]
     omega_B = state[10:13]
@@ -320,8 +318,10 @@ def rigid_body_ode_numba(state: np.ndarray, control: np.ndarray,
     # Interpolate inertia based on current mass
     if mass_wet > mass_dry:
         alpha = (mass - mass_dry) / (mass_wet - mass_dry)
-        if alpha < 0: alpha = 0.0
-        if alpha > 1: alpha = 1.0
+        if alpha < 0:
+            alpha = 0.0
+        if alpha > 1:
+            alpha = 1.0
         I_B0 = alpha * inertia_wet[0] + (1 - alpha) * inertia_dry[0]
         I_B1 = alpha * inertia_wet[1] + (1 - alpha) * inertia_dry[1]
         I_B2 = alpha * inertia_wet[2] + (1 - alpha) * inertia_dry[2]
@@ -439,7 +439,9 @@ def rigid_body_ode_generic(state: np.ndarray, control: np.ndarray,
                            atmosphere_rho: float, wind_vel: np.ndarray,
                            thrust_actual: float, gimbal_actual: np.ndarray) -> np.ndarray:
     """Non-Numba wrapper for generic RK4 integrator."""
-    return rigid_body_ode(state, control, t, vehicle, env, atmosphere_rho, wind_vel, thrust_actual, gimbal_actual)
+    return rigid_body_ode(
+        state, control, t, vehicle, env, atmosphere_rho, wind_vel, thrust_actual, gimbal_actual
+    )
 
 
 class State6DOF:

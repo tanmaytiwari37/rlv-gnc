@@ -10,11 +10,11 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import chi2
 
-from rlv_gnc.core.config import load_config, SensorConfig
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import MEKFConfig, create_mekf15
+from rlv_gnc.navigation.sensors import SensorSuite
 from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite, IMUMeasurement, GNSSMeasurement, RadarMeasurement
-from rlv_gnc.navigation.mekf15 import MEKF15, MEKFConfig, MEKFState, create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_error, quat_mul, quat_normalize
 
 
 def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int = 0) -> tuple:
@@ -78,7 +78,7 @@ def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfi
     Uses the corrected timing: for k=1..N-1, predict from t_{k-1} to t_k using
     IMU sample from START of interval (imu_meas[k-1]), then apply measurements at t_k.
     """
-    from rlv_gnc.core.quaternion import quat_mul, quat_normalize
+    from rlv_gnc.core.quaternion import quat_mul
 
     mekf = create_mekf15(sensor_config)
     rng = np.random.default_rng(seed + 1000)

@@ -6,11 +6,12 @@ Column-by-column Phi check
 - Report 5x5 table (initial block x resulting block) of relative difference
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
@@ -205,7 +206,7 @@ for size in sizes:
                 rel_diff_table[init_block_idx, res_block_idx] = max(rel_diff_table[init_block_idx, res_block_idx], rel)
 
     # Print table
-    print(f"\nRelative difference table (max over 3 axes in initial block):")
+    print("\nRelative difference table (max over 3 axes in initial block):")
     print(f"{'Init\\Res':>10}  {'dr':>10}  {'dv':>10}  {'dtheta':>10}  {'dba':>10}  {'dbg':>10}")
     for i, name in enumerate(block_names):
         row = [f"{rel_diff_table[i, j]:10.2e}" for j in range(5)]
@@ -293,14 +294,14 @@ C_hat = quat_to_dcm(state.q_IB)
 
 F = mekf._build_F(C_hat, a_hat, w_hat)
 
-print(f"\nF at t=0 (first IMU step):")
+print("\nF at t=0 (first IMU step):")
 print(f"a_hat: {a_hat}")
 print(f"w_hat: {w_hat}")
 print(f"C_hat:\n{C_hat}")
 
 print(f"\nF[dr, dv] (should be I):\n{F[0:3, 3:6]}")
 print(f"\nF[dv, dtheta] = -C @ [a_hat x]:\n{F[3:6, 6:9]}")
-print(f"  Expected from formulas: -C @ skew(a_hat)")
+print("  Expected from formulas: -C @ skew(a_hat)")
 skew_a = np.array([[0, -a_hat[2], a_hat[1]],
                    [a_hat[2], 0, -a_hat[0]],
                    [-a_hat[1], a_hat[0], 0]])

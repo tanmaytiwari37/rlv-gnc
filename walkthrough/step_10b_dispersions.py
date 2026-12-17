@@ -12,17 +12,18 @@ Statistics collected: landing speed, horizontal error, tilt angle, fuel used
 """
 
 from __future__ import annotations
-import sys
-import numpy as np
-from typing import List, Dict
+
 import json
+import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
+import numpy as np
+
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation import simulate_landing, SimulationResult
+from rlv_gnc.simulation import simulate_landing
 
 
-def run_single_monte_carlo(cfg, dispersions: Dict, seed: int) -> Dict:
+def run_single_monte_carlo(cfg, dispersions: dict, seed: int) -> dict:
     """Run a single Monte Carlo simulation with given dispersions."""
     np.random.seed(seed)
 
@@ -130,7 +131,7 @@ def run_single_monte_carlo(cfg, dispersions: Dict, seed: int) -> Dict:
     }
 
 
-def run_monte_carlo_parallel(cfg, dispersions: Dict, n_cases: int = 30, max_workers: int = 5) -> List[Dict]:
+def run_monte_carlo_parallel(cfg, dispersions: dict, n_cases: int = 30, max_workers: int = 5) -> list[dict]:
     """Run Monte Carlo simulations in parallel."""
     results = []
 

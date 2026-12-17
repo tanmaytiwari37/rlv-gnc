@@ -4,11 +4,17 @@ Test gimbal actuator dynamics.
 Steps the real ActuatorModel at dt=0.002, tau=0.05, 20 deg/s, limit 15 deg.
 """
 import numpy as np
-from rlv_gnc.dynamics.actuators import ActuatorModel, create_actuators
+
 from rlv_gnc.core.config import (
-    VehicleConfig, EnvironmentConfig, SensorConfig,
-    GuidanceConfig, ControlConfig, SimConfig, Config
+    Config,
+    ControlConfig,
+    EnvironmentConfig,
+    GuidanceConfig,
+    SensorConfig,
+    SimConfig,
+    VehicleConfig,
 )
+from rlv_gnc.dynamics.actuators import create_actuators
 
 
 def make_actuator():

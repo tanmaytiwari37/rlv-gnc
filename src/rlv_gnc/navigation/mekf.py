@@ -19,18 +19,16 @@ MEKF uses multiplicative attitude error: q_true = δq ⊗ q_est
 Error state uses MRPs (Modified Rodrigues Parameters) for attitude.
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional
-from ..core.config import VehicleConfig, SensorConfig, SimConfig
+
+import numpy as np
+
+from ..core.config import VehicleConfig
 from ..core.quaternion import (
-    quat_mul,
-    quat_conj,
-    quat_to_dcm,
-    quat_normalize,
-    quat_error,
     quat_exp,
-    quat_log,
+    quat_mul,
+    quat_normalize,
+    quat_to_dcm,
 )
 
 
@@ -206,11 +204,18 @@ class MEKF:
 
         # Initial covariance (17x17): [δr(3), δv(3), δθ(3), δb_a(3), δb_g(3), δmass(1), δmdot(1)]
         self.state.P = np.diag([
-            self.config.pos_init_std**2, self.config.pos_init_std**2, self.config.pos_init_std**2,
-            self.config.vel_init_std**2, self.config.vel_init_std**2, self.config.vel_init_std**2,
-            self.config.att_init_std**2, self.config.att_init_std**2, self.config.att_init_std**2,
-            self.config.accel_bias_init_std**2, self.config.accel_bias_init_std**2, self.config.accel_bias_init_std**2,
-            self.config.gyro_bias_init_std**2, self.config.gyro_bias_init_std**2, self.config.gyro_bias_init_std**2,
+            self.config.pos_init_std**2, self.config.pos_init_std**2,
+            self.config.pos_init_std**2,
+            self.config.vel_init_std**2, self.config.vel_init_std**2,
+            self.config.vel_init_std**2,
+            self.config.att_init_std**2, self.config.att_init_std**2,
+            self.config.att_init_std**2,
+            self.config.accel_bias_init_std**2,
+            self.config.accel_bias_init_std**2,
+            self.config.accel_bias_init_std**2,
+            self.config.gyro_bias_init_std**2,
+            self.config.gyro_bias_init_std**2,
+            self.config.gyro_bias_init_std**2,
             1.0,  # mass variance
             1.0,  # mdot variance
         ])
@@ -230,7 +235,7 @@ class MEKF:
         q = self.state.quat
         b_a = self.state.accel_bias
         b_g = self.state.gyro_bias
-        mass = self.state.mass
+        _mass = self.state.mass  # unused but kept for potential future use
 
         # Correct measurements for bias
         accel_corrected = accel_meas - b_a

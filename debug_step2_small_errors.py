@@ -4,11 +4,12 @@ Step 2b: Propagation-only test with SMALL initial errors
 - Use 1% of P0 for initial errors
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
@@ -204,12 +205,12 @@ for scale in scales:
         except np.linalg.LinAlgError:
             pass
 
-    print(f"Relative difference: ||actual - Phi*dx0|| / ||Phi*dx0||")
+    print("Relative difference: ||actual - Phi*dx0|| / ||Phi*dx0||")
     for b_idx, name in enumerate(block_names):
         rel_diffs = all_rel_diffs[:, b_idx]
         print(f"  {name:4s}: mean={np.mean(rel_diffs):.4e}, max={np.max(rel_diffs):.4e}")
 
-    print(f"\nNEES per block (expected=3.0):")
+    print("\nNEES per block (expected=3.0):")
     for b_idx, name in enumerate(block_names):
         nees = all_nees_blocks[:, b_idx]
         print(f"  {name:4s}: mean={np.mean(nees):.2f}, ratio={np.mean(nees)/3.0:.2f}x")

@@ -12,8 +12,8 @@ import numpy as np
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.scheduler import (
-    run_closed_loop_simulation,
     SchedulerConfig,
+    run_closed_loop_simulation,
 )
 
 
@@ -68,7 +68,7 @@ def main():
     )
 
     # Print results
-    print(f"\nSimulation complete!")
+    print("\nSimulation complete!")
     print(f"  Steps: {log.step}")
     print(f"  Final time: {log.time[-1]:.2f} s")
     print(f"  Final altitude: {log.true_state[-1, 0]:.2f} m")
@@ -87,7 +87,7 @@ def main():
     cos_tilt = x_body_I[0]
     tilt_deg = np.degrees(np.arccos(np.clip(cos_tilt, -1.0, 1.0)))
 
-    print(f"\nTouchdown metrics:")
+    print("\nTouchdown metrics:")
     print(f"  Position (UEN): [{final_pos[0]:.2f}, {final_pos[1]:.2f}, {final_pos[2]:.2f}] m")
     print(f"  Velocity: [{final_vel[0]:.2f}, {final_vel[1]:.2f}, {final_vel[2]:.2f}] m/s")
     print(f"  Speed: {np.linalg.norm(final_vel):.2f} m/s")

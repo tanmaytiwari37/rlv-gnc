@@ -6,23 +6,33 @@ Contains the exact closed-loop simulation logic from step 10.
 """
 
 from __future__ import annotations
-import numpy as np
-from dataclasses import dataclass
-from typing import Optional, Dict, Any, List, Tuple
 
-from ..core.config import load_config, Config, VehicleConfig, EnvironmentConfig, GuidanceConfig, ControlConfig, SimConfig, SensorConfig
-from ..guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
-from ..control.cascade import CascadeController, CascadeConfig
-from ..guidance.trajectory import Trajectory
-from ..dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from ..control.cascade import CascadeConfig, CascadeController
+from ..core.config import (
+    Config,
 )
 from ..core.integrator import rk4_step_6dof
-from ..dynamics.atmosphere import create_atmosphere
+from ..core.quaternion import quat_error, quat_mul, quat_normalize, quat_to_dcm
 from ..dynamics.actuators import create_actuators
-from ..core.quaternion import quat_to_dcm, quat_between_vectors, quat_error, quat_mul, quat_normalize
+from ..dynamics.atmosphere import create_atmosphere
+from ..dynamics.rigid_body_6dof import (
+    IDX_MASS,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
+from ..guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
+from ..guidance.trajectory import Trajectory
+from ..navigation.mekf15 import create_mekf15
 from ..navigation.sensors import SensorSuite
-from ..navigation.mekf15 import MEKF15, MEKFConfig, MEKFState, create_mekf15
 
 
 @dataclass
@@ -35,38 +45,38 @@ class SimulationResult:
     tilt: float
     max_gimbal: float
     passed: bool
-    table: List[Dict[str, Any]]
+    table: list[dict[str, Any]]
     lcvx_status: str
     lcvx_tf: float
     lcvx_fuel: float
-    detailed_log: Optional[List[Dict[str, Any]]] = None
-    truth_log: Optional[Dict[str, Any]] = None
+    detailed_log: list[dict[str, Any]] | None = None
+    truth_log: dict[str, Any] | None = None
     # Nav estimation log (when nav="mekf"): t, r_true, v_true, q_true, r_est, v_est, q_est,
     # b_a_est, b_g_est, P_diag at control rate (50 Hz)
-    nav_log: Optional[Dict[str, Any]] = None
+    nav_log: dict[str, Any] | None = None
     # MEKF position error at touchdown (m) - norm of r_true - r_est at final time
     nav_pos_err: float = 0.0
     # Reference trajectory log at 10 Hz: t, r_I, v_I, q_IB, thrust, gimbal, mass
-    ref_log: Optional[Dict[str, Any]] = None
+    ref_log: dict[str, Any] | None = None
     # Control log at 10 Hz: t, throttle_cmd, thrust_kN, gimbal_deg, tilt_cmd, tilt_act, mode
-    control_log: Optional[Dict[str, Any]] = None
+    control_log: dict[str, Any] | None = None
     # Touchdown verdict with failed criteria
-    verdict: Optional[Dict[str, Any]] = None
+    verdict: dict[str, Any] | None = None
 
 
 def simulate_landing(
     cfg: Config,
-    x0: Optional[np.ndarray] = None,
-    seed: Optional[int] = None,
+    x0: np.ndarray | None = None,
+    seed: int | None = None,
     log_detail: bool = False,
     truth_log: bool = False,
     truth_log_hz: float = 100.0,
-    dispersions: Optional[Dict[str, float]] = None,
-    atmosphere_dispersions: Optional[Dict[str, float]] = None,
-    vehicle_dispersions: Optional[Dict[str, float]] = None,
+    dispersions: dict[str, float] | None = None,
+    atmosphere_dispersions: dict[str, float] | None = None,
+    vehicle_dispersions: dict[str, float] | None = None,
     nav: str = "truth",  # "truth" or "mekf"
-    gnss_outage: Optional[Tuple[float, float]] = None,  # (start_time, end_time) no GNSS updates
-    thrust_drop: Optional[Tuple[float, float]] = None,  # (start_time, factor) plant thrust x factor
+    gnss_outage: tuple[float, float] | None = None,  # (start_time, end_time) no GNSS updates
+    thrust_drop: tuple[float, float] | None = None,  # (start_time, factor) plant thrust x factor
     verbose: bool = True,  # Print controller gains (disable for Monte Carlo workers)
 ) -> SimulationResult:
     """
@@ -81,7 +91,8 @@ def simulate_landing(
         log_detail: Whether to log detailed control-step data for diagnostic window
         truth_log: Whether to log truth data (t, r_I, v_I, q, ω_B, a_I, mass)
         truth_log_hz: Truth logging rate in Hz (default 100)
-        dispersions: Optional state dispersions dict (pos_std, vel_std, att_std_deg, mass_std_kg, omega_std_deg_s)
+        dispersions: Optional state dispersions dict
+            (pos_std, vel_std, att_std_deg, mass_std_kg, omega_std_deg_s)
         atmosphere_dispersions: Optional atmosphere dispersions dict (rho_rel_std, wind_std)
         vehicle_dispersions: Optional vehicle dispersions dict (thrust_rel_std, isp_rel_std, inertia_rel_std)
         nav: Navigation source for controller - "truth" (true state) or "mekf" (estimated state)
@@ -139,8 +150,10 @@ def simulate_landing(
             lcvx_status=lcvx_res.get("status", "failed"), lcvx_tf=0.0, lcvx_fuel=0.0
         )
 
-    tn, pos, vel, mass = lcvx_res['time_nodes'], lcvx_res['position'], lcvx_res['velocity'], lcvx_res['mass']
-    N = len(tn)
+    tn = lcvx_res['time_nodes']
+    _ = lcvx_res['position']
+    _ = lcvx_res['velocity']
+    _ = lcvx_res['mass']
 
     # --- 2. Build 6-DOF reference using Trajectory.from_lcvx_solution() ---
     ref = Trajectory.from_lcvx_solution(lcvx_res)
@@ -271,7 +284,8 @@ def simulate_landing(
         C_IB = quat_to_dcm(q_t)
         C_BI = C_IB.T
         gravity_I = np.array([-9.81, 0.0, 0.0])
-        true_accel_B = C_BI @ np.array([0.0, 0.0, 0.0])  # Initial acceleration (will be updated after first plant step)
+        # Initial acceleration (will be updated after first plant step)
+        true_accel_B = C_BI @ np.array([0.0, 0.0, 0.0])
 
         # Generate initial IMU measurement at t=0
         imu_meas_0 = sensor_suite.step_imu(0.0, true_accel_B, omega_t, gravity_I, C_IB)
@@ -300,12 +314,12 @@ def simulate_landing(
 
     # Apply vehicle dispersions if provided
     thrust_scale = 1.0
-    isp_scale = 1.0
-    inertia_scale = 1.0
+    _isp_scale = 1.0
+    _inertia_scale = 1.0
     if vehicle_dispersions:
         thrust_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("thrust_rel_std", 0.0))
-        isp_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("isp_rel_std", 0.0))
-        inertia_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("inertia_rel_std", 0.0))
+        _isp_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("isp_rel_std", 0.0))
+        _inertia_scale = 1.0 + np.random.normal(0, vehicle_dispersions.get("inertia_rel_std", 0.0))
 
     # Failure case parameters
     gnss_outage_start = gnss_outage[0] if gnss_outage else None
@@ -379,8 +393,12 @@ def simulate_landing(
                 mekf_state = mekf.predict(mekf_state, prev_imu_meas.accel, prev_imu_meas.gyro, dt_imu)
 
             # Generate GNSS measurement at t_k (skip during GNSS outage)
-            in_gnss_outage = (gnss_outage_start is not None and gnss_outage_end is not None and
-                              t >= gnss_outage_start and t < gnss_outage_end)
+            in_gnss_outage = (
+                gnss_outage_start is not None
+                and gnss_outage_end is not None
+                and t >= gnss_outage_start
+                and t < gnss_outage_end
+            )
             if not in_gnss_outage:
                 gnss_meas = sensor_suite.step_gnss(t, r_true, v_true)
                 if gnss_meas is not None:
@@ -432,7 +450,12 @@ def simulate_landing(
                 # We need the current gyro measurement (at t_k)
                 # Since we just updated MEKF with imu_meas at t_k, we can use that
                 # But if no IMU at this exact t (shouldn't happen at 500Hz), use prev
-                gyro_meas = imu_meas.gyro if imu_meas is not None else (prev_imu_meas.gyro if prev_imu_meas is not None else np.zeros(3))
+                if imu_meas is not None:
+                    gyro_meas = imu_meas.gyro
+                elif prev_imu_meas is not None:
+                    gyro_meas = prev_imu_meas.gyro
+                else:
+                    gyro_meas = np.zeros(3)
                 omega_hat = gyro_meas - mekf_state.b_g
 
                 # Controller uses estimated state (14 elements with mass)
@@ -443,7 +466,8 @@ def simulate_landing(
                 ctrl_state[IDX_OMEGA] = omega_hat
                 ctrl_state[IDX_MASS] = x[IDX_MASS]  # True mass (or could estimate)
 
-                th_cmd, gim_cmd = ctrl.compute_control(ctrl_state, t, ctrl_state)  # Pass estimated state for both args
+                # Pass estimated state for both args
+                th_cmd, gim_cmd = ctrl.compute_control(ctrl_state, t, ctrl_state)
             else:
                 th_cmd, gim_cmd = ctrl.compute_control(x, t, x)
 
@@ -549,30 +573,30 @@ def simulate_landing(
                 else:
                     att_err_body = np.zeros(3)
 
-                omega_err_body = omega_des - omega_curr
+                # omega_err_body = omega_des - omega_curr (unused)
 
                 # Gimbal terms (effective gains computed per-call in controller)
                 from ..dynamics.rigid_body_6dof import compute_inertia
                 mass_curr = x[IDX_MASS]
-                I = compute_inertia(mass_curr, vehicle.mass_wet, vehicle.mass_dry,
+                J = compute_inertia(mass_curr, vehicle.mass_wet, vehicle.mass_dry,
                                     np.array(vehicle.inertia_wet), np.array(vehicle.inertia_dry))
-                l = -vehicle.engine_offset[0]
+                moment_arm = -vehicle.engine_offset[0]
                 thrust_mag_des = rp.thrust
                 thrust_mag_des = np.clip(thrust_mag_des, vehicle.thrust_min, vehicle.thrust_max)
                 T_cmd = thrust_mag_des
-                a_eff_pitch = l * T_cmd / I[1]
+                a_eff_pitch = moment_arm * T_cmd / J[1]
                 Kp_eff = 0.7**2 / a_eff_pitch
                 Kd_eff = 2.0 * 0.8 * 0.7 / a_eff_pitch
 
                 pitch_err_deg = np.degrees(att_err_body[1])
-                yaw_err_deg = np.degrees(att_err_body[2])
+                _yaw_err_deg = np.degrees(att_err_body[2])
                 Kp_term = Kp_eff * pitch_err_deg
                 Kd_term = -Kd_eff * omega_curr[1] * (180/np.pi)
 
                 gim_act_y_deg = np.degrees(gim_act[1])
                 th_act_kN = th_act / 1000.0
                 omega_dot_meas = (omega_curr[1] - omega_prev[1]) / dt_c * (180/np.pi)
-                omega_dot_pred = l * th_act * gim_act[1] / I[1] * (180/np.pi)
+                omega_dot_pred = moment_arm * th_act * gim_act[1] / J[1] * (180/np.pi)
 
                 detailed_log.append({
                     't': t,
@@ -720,13 +744,16 @@ def simulate_landing(
         t_arr = np.array(truth_log_t)
         # Assertion: log must start at first truth_log interval with uniform truth_log spacing
         expected_first_t = 1.0 / truth_log_hz
-        assert np.isclose(t_arr[0], expected_first_t, atol=dt_p/10), \
+        assert np.isclose(t_arr[0], expected_first_t, atol=dt_p / 10), (
             f"Truth log first sample t={t_arr[0]:.6f}, expected {expected_first_t:.6f}"
+        )
         # Assertion: uniform spacing = 1/truth_log_hz
         expected_dt = 1.0 / truth_log_hz
         dt_diff = np.diff(t_arr)
-        assert np.allclose(dt_diff, expected_dt, atol=expected_dt/100), \
-            f"Truth log dt not uniform: min={dt_diff.min():.6f}, max={dt_diff.max():.6f}, expected={expected_dt:.6f}"
+        assert np.allclose(dt_diff, expected_dt, atol=expected_dt / 100), (
+            f"Truth log dt not uniform: min={dt_diff.min():.6f}, "
+            f"max={dt_diff.max():.6f}, expected={expected_dt:.6f}"
+        )
 
         truth_log_dict = {
             't': t_arr,
@@ -827,24 +854,61 @@ def simulate_landing(
     )
 
 
-def print_1hz_table(table: List[Dict[str, Any]]) -> None:
+def print_1hz_table(table: list[dict[str, Any]]) -> None:
     """Print the 1 Hz log table."""
-    print("\n" + "="*130)
-    print(f"{'t':>5}  {'|pos err|':>8}  {'|vel err|':>8}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'gimbal_x':>8}  {'gimbal_y':>8}  {'thrust':>7}  {'||K||':>7}  {'dq0':>3}  {'sat':>3}")
-    print(f"{'[s]':>5}  {'[m]':>8}  {'[m/s]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[kN]':>7}  {'':>7}  {'':>3}  {'':>3}")
-    print("-"*130)
+    print("\n" + "=" * 130)
+    header1 = (
+        f"{'t':>5}  {'|pos err|':>8}  {'|vel err|':>8}  {'tilt_ref':>8}  "
+        f"{'tilt_cmd':>8}  {'tilt_act':>8}  {'gimbal_x':>8}  {'gimbal_y':>8}  "
+        f"{'thrust':>7}  {'||K||':>7}  {'dq0':>3}  {'sat':>3}"
+    )
+    header2 = (
+        f"{'[s]':>5}  {'[m]':>8}  {'[m/s]':>8}  {'[deg]':>8}  {'[deg]':>8}  "
+        f"{'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[kN]':>7}  {'':>7}  "
+        f"{'':>3}  {'':>3}"
+    )
+    print(header1)
+    print(header2)
+    print("-" * 130)
     for entry in table:
-        print(f"{entry['t']:5.1f}  {entry['pos_err']:8.2f}  {entry['vel_err']:8.2f}  {entry['tilt_ref']:8.2f}  {entry['tilt_cmd']:8.2f}  {entry['tilt_act']:8.2f}  {entry['gimbal_x']:8.2f}  {entry['gimbal_y']:8.2f}  {entry['thrust']:7.1f}  {entry['Knorm']:7.3f}  {entry['dq0_sign']:>3}  {entry['sat']:>3}")
+        row = (
+            f"{entry['t']:5.1f}  {entry['pos_err']:8.2f}  {entry['vel_err']:8.2f}  "
+            f"{entry['tilt_ref']:8.2f}  {entry['tilt_cmd']:8.2f}  "
+            f"{entry['tilt_act']:8.2f}  {entry['gimbal_x']:8.2f}  "
+            f"{entry['gimbal_y']:8.2f}  {entry['thrust']:7.1f}  "
+            f"{entry['Knorm']:7.3f}  {entry['dq0_sign']:>3}  {entry['sat']:>3}"
+        )
+        print(row)
 
 
-def print_detailed_log(detailed_log: List[Dict[str, Any]]) -> None:
+def print_detailed_log(detailed_log: list[dict[str, Any]]) -> None:
     """Print detailed control-step log for diagnostic window."""
     if not detailed_log:
         return
-    print("\n" + "="*200)
+    print("\n" + "=" * 200)
     print("DETAILED CONTROL-STEP LOG (t=8.5 to 10.5 s, every 0.02 s):")
-    print(f"{'t':>5}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  {'omega_des':>9}  {'omega_curr':>10}  {'pitch_err':>9}  {'Kp*err':>8}  {'Kd*omega':>9}  {'gimbal_y':>8}  {'gim_act_y':>9}  {'th_act':>7}  {'omega_d_meas':>11}  {'omega_d_pred':>11}")
-    print(f"{'[s]':>5}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  {'[deg/s]':>9}  {'[deg/s]':>10}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[kN]':>7}  {'[deg/s^2]':>11}  {'[deg/s^2]':>11}")
-    print("-"*200)
+    header1 = (
+        f"{'t':>5}  {'tilt_ref':>8}  {'tilt_cmd':>8}  {'tilt_act':>8}  "
+        f"{'omega_des':>9}  {'omega_curr':>10}  {'pitch_err':>9}  "
+        f"{'Kp*err':>8}  {'Kd*omega':>9}  {'gimbal_y':>8}  {'gim_act_y':>9}  "
+        f"{'th_act':>7}  {'omega_d_meas':>11}  {'omega_d_pred':>11}"
+    )
+    header2 = (
+        f"{'[s]':>5}  {'[deg]':>8}  {'[deg]':>8}  {'[deg]':>8}  "
+        f"{'[deg/s]':>9}  {'[deg/s]':>10}  {'[deg]':>9}  {'[deg]':>8}  "
+        f"{'[deg]':>9}  {'[deg]':>8}  {'[deg]':>9}  {'[kN]':>7}  "
+        f"{'[deg/s^2]':>11}  {'[deg/s^2]':>11}"
+    )
+    print(header1)
+    print(header2)
+    print("-" * 200)
     for d in detailed_log:
-        print(f"{d['t']:5.2f}  {d['tilt_ref']:8.2f}  {d['tilt_cmd']:8.2f}  {d['tilt_act']:8.2f}  {d['omega_des_y']:9.2f}  {d['omega_curr_y']:10.2f}  {d['pitch_err_deg']:9.2f}  {d['Kp_term']:8.2f}  {d['Kd_term']:9.2f}  {d['gimbal_y_deg']:8.2f}  {d['gim_act_y_deg']:9.2f}  {d['th_act_kN']:7.2f}  {d['omega_dot_meas']:11.2f}  {d['omega_dot_pred']:11.2f}")
+        row = (
+            f"{d['t']:5.2f}  {d['tilt_ref']:8.2f}  {d['tilt_cmd']:8.2f}  "
+            f"{d['tilt_act']:8.2f}  {d['omega_des_y']:9.2f}  "
+            f"{d['omega_curr_y']:10.2f}  {d['pitch_err_deg']:9.2f}  "
+            f"{d['Kp_term']:8.2f}  {d['Kd_term']:9.2f}  {d['gimbal_y_deg']:8.2f}  "
+            f"{d['gim_act_y_deg']:9.2f}  {d['th_act_kN']:7.2f}  "
+            f"{d['omega_dot_meas']:11.2f}  {d['omega_dot_pred']:11.2f}"
+        )
+        print(row)

@@ -1,4 +1,4 @@
-with open('walkthrough/step_10_controller_on_lcvx.py', 'r') as f:
+with open('walkthrough/step_10_controller_on_lcvx.py') as f:
     content = f.read()
 
 old_section = """# --- Reference Governor: Second-order filter on q_des (matching inner loop bandwidth) ---
@@ -194,7 +194,6 @@ if old_section in content:
 else:
     print('Old section not found exactly')
     # Find the difference
-    import difflib
     print('First 200 chars of old_section:')
     print(repr(old_section[:200]))
     print('First 200 chars of content at position:')

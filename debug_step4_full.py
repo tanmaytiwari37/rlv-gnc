@@ -5,11 +5,12 @@ Step 4: NEES averaged over 20+ seeds for full configuration
 - Report NEES per block and overall
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+
+from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
@@ -245,7 +246,7 @@ print(f"\n{'Time':>6} {'Full':>6} {'Pos':>6} {'Vel':>6} {'Att':>6} {'BA':>6} {'B
 for i, t in enumerate(time_points):
     print(f"{t:6.1f} {nees_time['full'][i]:6.2f} {nees_time['pos'][i]:6.2f} {nees_time['vel'][i]:6.2f} {nees_time['att'][i]:6.2f} {nees_time['ba'][i]:6.2f} {nees_time['bg'][i]:6.2f}")
 
-print(f"\nAverage over time:")
+print("\nAverage over time:")
 for name in block_names + ['full']:
     vals = nees_time[name]
     expected = 15.0 if name == 'full' else 3.0

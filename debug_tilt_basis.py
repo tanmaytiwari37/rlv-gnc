@@ -3,11 +3,12 @@ Check whether "Tilt RMS" is a 2-axis norm while "Filter mean 1-sigma tilt" is pe
 report both on the same basis.
 """
 import numpy as np
+
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
@@ -159,17 +160,17 @@ tilt_y_sigma = np.array(tilt_y_sigma)
 tilt_z_sigma = np.array(tilt_z_sigma)
 
 print("=== TILT/ROLL ERROR BASIS COMPARISON (t >= 5s) ===")
-print(f"\nTilt (2-axis norm sqrt(dtheta_y^2 + dtheta_z^2)):")
+print("\nTilt (2-axis norm sqrt(dtheta_y^2 + dtheta_z^2)):")
 print(f"  RMS: {np.sqrt(np.mean(tilt_err**2)):.4f} deg")
 print(f"  Mean 1-sigma: {np.mean(tilt_sigma):.4f} deg")
 print(f"  Ratio RMS/sigma: {np.sqrt(np.mean(tilt_err**2))/np.mean(tilt_sigma):.3f}")
 
-print(f"\nRoll (1-axis |dtheta_x|):")
+print("\nRoll (1-axis |dtheta_x|):")
 print(f"  RMS: {np.sqrt(np.mean(roll_err**2)):.4f} deg")
 print(f"  Mean 1-sigma: {np.mean(roll_sigma):.4f} deg")
 print(f"  Ratio RMS/sigma: {np.sqrt(np.mean(roll_err**2))/np.mean(roll_sigma):.3f}")
 
-print(f"\nTilt components (per-axis):")
+print("\nTilt components (per-axis):")
 print(f"  Tilt Y (pitch) RMS: {np.sqrt(np.mean(tilt_y_err**2)):.4f} deg")
 print(f"  Tilt Y sigma: {np.mean(tilt_y_sigma):.4f} deg")
 print(f"  Ratio: {np.sqrt(np.mean(tilt_y_err**2))/np.mean(tilt_y_sigma):.3f}")
@@ -178,18 +179,18 @@ print(f"  Tilt Z sigma: {np.mean(tilt_z_sigma):.4f} deg")
 print(f"  Ratio: {np.sqrt(np.mean(tilt_z_err**2))/np.mean(tilt_z_sigma):.3f}")
 
 # What the current code reports:
-print(f"\n=== CURRENT CODE REPORTS ===")
+print("\n=== CURRENT CODE REPORTS ===")
 print(f"  Tilt RMS (2-axis norm): {np.sqrt(np.mean(tilt_err**2)):.3f} deg")
 print(f"  Filter mean 1-sigma tilt: {np.mean(tilt_sigma):.3f} deg")
 print(f"  Roll RMS (1-axis): {np.sqrt(np.mean(roll_err**2)):.3f} deg")
 print(f"  Filter mean 1-sigma roll: {np.mean(roll_sigma):.3f} deg")
 
-print(f"\n=== IF BOTH ON SAME BASIS (2-axis for tilt) ===")
+print("\n=== IF BOTH ON SAME BASIS (2-axis for tilt) ===")
 print(f"  Filter mean 1-sigma tilt (2-axis): {np.mean(tilt_sigma):.3f} deg")
 print(f"  Tilt RMS (2-axis): {np.sqrt(np.mean(tilt_err**2)):.3f} deg")
 print(f"  Overconfident by factor: {np.mean(tilt_sigma)/np.sqrt(np.mean(tilt_err**2)):.3f}x")
 
-print(f"\n=== IF BOTH ON SAME BASIS (per-axis for tilt) ===")
+print("\n=== IF BOTH ON SAME BASIS (per-axis for tilt) ===")
 print(f"  Filter mean 1-sigma tilt Y: {np.mean(tilt_y_sigma):.3f} deg")
 print(f"  Tilt Y RMS: {np.sqrt(np.mean(tilt_y_err**2)):.3f} deg")
 print(f"  Filter mean 1-sigma tilt Z: {np.mean(tilt_z_sigma):.3f} deg")

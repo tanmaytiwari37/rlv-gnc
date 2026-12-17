@@ -1,10 +1,18 @@
 import numpy as np
+
 from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_MASS,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    compute_inertia,
+    make_initial_state,
+)
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS, compute_inertia
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
 
 config = load_config('../configs/vehicle.yaml')
 vehicle = config.vehicle
@@ -79,7 +87,7 @@ print(f"  mass: {state[IDX_MASS]}")
 # Compute moments at t=0
 q = state[IDX_QUAT]
 C_IB = quat_to_dcm(q)
-print(f"\nDCM (body to inertial):")
+print("\nDCM (body to inertial):")
 print(C_IB)
 print(f"Body x in inertial: {C_IB[:, 0]}")
 

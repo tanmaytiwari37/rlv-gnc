@@ -20,7 +20,6 @@ except ImportError:
     nb = type("nb", (), {"njit": njit})()
 
 # Import quaternion normalization for RK4 steps
-from .quaternion import quat_normalize
 
 # Import numba ODE function for direct call in nopython mode
 try:
@@ -48,15 +47,17 @@ def rk4_integrate_generic(f, x0: np.ndarray, u: np.ndarray, h: float, n_steps: i
     return x
 
 
-def rk4_integrate_with_history_generic(f, x0: np.ndarray, u: np.ndarray, h: float, n_steps: int) -> np.ndarray:
+def rk4_integrate_with_history_generic(
+    f, x0: np.ndarray, u: np.ndarray, h: float, n_steps: int
+) -> np.ndarray:
     """Integrate and return full trajectory history - generic Python version."""
     state_dim = x0.shape[0]
     history = np.empty((n_steps + 1, state_dim))
     history[0] = x0
     x = x0.copy()
-    for i in range(n_steps):
+    for step_idx in range(n_steps):
         x = rk4_step_generic(f, x, u, h)
-        history[i + 1] = x
+        history[step_idx + 1] = x
     return history
 
 
@@ -87,10 +88,21 @@ if HAS_NUMBA:
             Next state [14]
         """
         # RK4 stages - call rigid_body_ode_numba directly
-        k1 = rigid_body_ode_numba(state, control, t, vehicle_data, env_data, rho, wind, thrust, gimbal)
-        k2 = rigid_body_ode_numba(state + 0.5 * h * k1, control, t + 0.5 * h, vehicle_data, env_data, rho, wind, thrust, gimbal)
-        k3 = rigid_body_ode_numba(state + 0.5 * h * k2, control, t + 0.5 * h, vehicle_data, env_data, rho, wind, thrust, gimbal)
-        k4 = rigid_body_ode_numba(state + h * k3, control, t + h, vehicle_data, env_data, rho, wind, thrust, gimbal)
+        k1 = rigid_body_ode_numba(
+            state, control, t, vehicle_data, env_data, rho, wind, thrust, gimbal
+        )
+        k2 = rigid_body_ode_numba(
+            state + 0.5 * h * k1, control, t + 0.5 * h,
+            vehicle_data, env_data, rho, wind, thrust, gimbal
+        )
+        k3 = rigid_body_ode_numba(
+            state + 0.5 * h * k2, control, t + 0.5 * h,
+            vehicle_data, env_data, rho, wind, thrust, gimbal
+        )
+        k4 = rigid_body_ode_numba(
+            state + h * k3, control, t + h,
+            vehicle_data, env_data, rho, wind, thrust, gimbal
+        )
 
         x_new = state + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
@@ -159,7 +171,7 @@ def rk4_integrate_6dof(ode_func, x0: np.ndarray, control: np.ndarray, h: float, 
     """
     x = x0.copy()
     t = t0
-    for i in range(n_steps):
+    for _ in range(n_steps):
         x = rk4_step_6dof(ode_func, x, control, h, t,
                           vehicle, env, atmosphere_rho, wind_vel,
                           thrust_actual, gimbal_actual)

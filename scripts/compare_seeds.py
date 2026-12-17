@@ -5,8 +5,9 @@ Runs them via the run_mc worker and prints speed / horiz / tilt / flown fuel.
 """
 
 import sys
-import numpy as np
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
@@ -42,12 +43,13 @@ def main():
 
     print("\n\n=== DETAILED TABLE FOR SEED 95 (STILL FAILING) ===")
     # Re-run seed 95 with truth_log to get table
-    from rlv_gnc.core.config import load_config
-    from rlv_gnc.simulation.landing_sim import simulate_landing
     from run_mc import DISPERSIONS
+
+    from rlv_gnc.core.config import load_config
+    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
     from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
     from rlv_gnc.guidance.trajectory import Trajectory
-    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
+    from rlv_gnc.simulation.landing_sim import simulate_landing
 
     cfg = load_config()
     np.random.seed(95)

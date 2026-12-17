@@ -14,20 +14,18 @@ Key features:
 - Warm-start from 3-DOF LCvx solution
 """
 
-import numpy as np
-import cvxpy as cp
 from dataclasses import dataclass
-from typing import Optional, Tuple, Dict, Any
-from ..core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig
+
+import cvxpy as cp
+import numpy as np
+
+from ..core.config import EnvironmentConfig, GuidanceConfig, VehicleConfig
 from ..core.quaternion import (
-    quat_to_dcm,
-    quat_mul,
-    quat_normalize,
-    quat_exp,
-    quat_log,
     quat_between_vectors,
+    quat_normalize,
+    quat_to_dcm,
 )
-from .lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
+from .lcvx_3dof import solve_lcvx_3dof
 
 
 def skew_symmetric(v: np.ndarray) -> np.ndarray:
@@ -140,15 +138,15 @@ class SCvX6DOF:
         alpha = np.clip(alpha, 0.0, 1.0)
         I_wet = np.diag(self.vehicle.inertia_wet)
         I_dry = np.diag(self.vehicle.inertia_dry)
-        I = (1 - alpha) * I_dry + alpha * I_wet
-        return I
+        J = (1 - alpha) * I_dry + alpha * I_wet
+        return J
 
     def solve(self, r0: np.ndarray, v0: np.ndarray, q0: np.ndarray,
               omega0: np.ndarray, m0: float,
               r_target: np.ndarray, v_target: np.ndarray,
               q_target: np.ndarray, omega_target: np.ndarray,
               t_go: float,
-              lcvx_result: Optional[Dict] = None) -> dict:
+              lcvx_result: dict | None = None) -> dict:
         """
         Solve the 6-DOF SCvx problem.
 
@@ -170,7 +168,7 @@ class SCvX6DOF:
         start_time = time.time()
 
         N = self.config.N_nodes
-        dt = t_go / N
+        _ = t_go / N
 
         # Initialize reference trajectory
         if lcvx_result is not None:
@@ -300,7 +298,11 @@ class SCvX6DOF:
                                       self.config.trust_region_att_omega * 0.01)
 
             if self.config.verbose:
-                print(f"  Iter {iteration}: cost={cost:.2f}, trust_region_pv={trust_region_pv:.3f}, trust_region_ao={trust_region_ao:.3f}")
+                print(
+                    f"  Iter {iteration}: cost={cost:.2f}, "
+                    f"trust_region_pv={trust_region_pv:.3f}, "
+                    f"trust_region_ao={trust_region_ao:.3f}"
+                )
 
             # Update reference trajectory for next iteration
             ref_r = r_sol
@@ -444,7 +446,10 @@ class SCvX6DOF:
             # r[k+1] = r[k] + dt/2 * (v[k] + v[k+1])
             # Use reference u_{k+1} to keep linear
             u_k1_ref = ref_u[:, k+1] if k+1 < N else ref_u[:, -1]
-            constraints.append(v[:, k+1] == v[:, k] + dt * 0.5 * (u_k + u_k1_ref + 2 * self.g_vec) + dt * nu_v[:, k])
+            constraints.append(
+                v[:, k+1] == v[:, k] + dt * 0.5 * (u_k + u_k1_ref + 2 * self.g_vec)
+                + dt * nu_v[:, k]
+            )
             constraints.append(r[:, k+1] == r[:, k] + dt * 0.5 * (v[:, k] + v[:, k+1]))
 
             # ============================================================
@@ -453,16 +458,21 @@ class SCvX6DOF:
             # Body x-axis in inertial frame: body_x = C_BI(sigma) @ [1,0,0]
             # Thrust direction: u_dir = u / ||u||
             # We want body_x ≈ u_dir
-            # Linearized: body_x_ref + J_sigma @ (sigma - sigma_ref) ≈ u_dir_ref + J_u @ (u - u_ref)
+            # Linearized: body_x_ref + J_sigma @ (sigma - sigma_ref) ≈
+            #   u_dir_ref + J_u @ (u - u_ref)
             # Where:
-            #   J_sigma @ delta_sigma ≈ -4 * [body_x_ref ×] @ delta_sigma  (for small MRP changes)
-            #   J_u @ delta_u ≈ (I - u_dir_ref u_dir_ref^T) @ delta_u / ||u_ref||
+            #   J_sigma @ delta_sigma ≈
+            #     -4 * [body_x_ref ×] @ delta_sigma  (for small MRP changes)
+            #   J_u @ delta_u ≈
+            #     (I - u_dir_ref u_dir_ref^T) @ delta_u / ||u_ref||
             #
             # Since at reference body_x_ref = u_dir_ref (should be enforced),
             # the constraint becomes:
-            #   -4 * [body_x_ref ×] @ (sigma - sigma_ref) - (I - u_dir_ref u_dir_ref^T) @ (u - u_ref) / ||u_ref|| ≈ 0
+            #   -4 * [body_x_ref ×] @ (sigma - sigma_ref)
+            #   - (I - u_dir_ref u_dir_ref^T) @ (u - u_ref) / ||u_ref|| ≈ 0
             # Or equivalently:
-            #   4 * [body_x_ref ×] @ (sigma - sigma_ref) + (I - u_dir_ref u_dir_ref^T) @ (u - u_ref) / ||u_ref|| = 0
+            #   4 * [body_x_ref ×] @ (sigma - sigma_ref)
+            #   + (I - u_dir_ref u_dir_ref^T) @ (u - u_ref) / ||u_ref|| = 0
             #
             # This is a linear equality constraint (3 equations per node)
 
@@ -501,8 +511,11 @@ class SCvX6DOF:
             # M ≈ M_ref + dM/du @ (u - u_ref) + dM/dsigma @ (sigma - sigma_ref)
             # dM/du = r_engine x (C_BI_ref @ (m * du))
             # dM/dsigma = r_engine x (dC_BI/dsigma @ T_inertial_ref)
-            # For small attitude errors: dC_BI/dsigma @ delta_sigma ≈ -[T_inertial_ref x] * 4 * delta_sigma (approx)
-            # But simpler: use the fact that T_body variation = d(C_BI)/dsigma @ delta_sigma @ T_inertial_ref + C_BI_ref @ (m * delta_u)
+            # For small attitude errors:
+            #   dC_BI/dsigma @ delta_sigma ≈ -[T_inertial_ref x] * 4 * delta_sigma (approx)
+            # But simpler: use the fact that
+            #   T_body variation = d(C_BI)/dsigma @ delta_sigma @ T_inertial_ref
+            #   + C_BI_ref @ (m * delta_u)
             # The cross product with r_engine gives torque variation
 
             I_ref = self._compute_inertia(ref_mass[k])
@@ -518,9 +531,12 @@ class SCvX6DOF:
 
             # Linearized torque variation with thrust (in inertial frame)
             # delta_T_body = C_IB_ref @ (m_ref * delta_u) + delta_C_IB @ T_ref_inertial
-            # For small delta_sigma: delta_C_IB @ v ≈ -[C_IB_ref @ v ×] * (4 * delta_sigma) (using MRP-to-rotation-vector)
+            # For small delta_sigma:
+            #   delta_C_IB @ v ≈ -[C_IB_ref @ v ×] * (4 * delta_sigma)
+            #   (using MRP-to-rotation-vector)
             # But we can use a simpler approximation:
-            # delta_T_body ≈ C_IB_ref @ (m_ref * delta_u) - [T_ref_body ×] * (4 * delta_sigma)
+            # delta_T_body ≈ C_IB_ref @ (m_ref * delta_u)
+            #   - [T_ref_body ×] * (4 * delta_sigma)
             # Then delta_M = r_engine x delta_T_body
 
             S_T_ref_body = skew_symmetric(T_ref_body)
@@ -556,7 +572,11 @@ class SCvX6DOF:
         if self.config.crossrange_thrust_weight > 0:
             crossrange_cost = self.config.crossrange_thrust_weight * cp.sum(cp.abs(u[1, :]))
 
-        objective = cp.Minimize(fuel_cost + virtual_cost + self.config.thrust_smooth_weight * thrust_smooth + crossrange_cost)
+        objective = cp.Minimize(
+            fuel_cost + virtual_cost
+            + self.config.thrust_smooth_weight * thrust_smooth
+            + crossrange_cost
+        )
 
         # Solve
         prob = cp.Problem(objective, constraints)
@@ -630,8 +650,8 @@ def solve_scvx_6dof(r0: np.ndarray, v0: np.ndarray, q0: np.ndarray,
                      q_target: np.ndarray, omega_target: np.ndarray,
                      t_go: float, vehicle: VehicleConfig,
                      environment: EnvironmentConfig, guidance: GuidanceConfig,
-                     config: Optional[SCvX6DOFConfig] = None,
-                     lcvx_result: Optional[dict] = None) -> dict:
+                     config: SCvX6DOFConfig | None = None,
+                     lcvx_result: dict | None = None) -> dict:
     """
     Convenience function to solve 6-DOF SCvx problem.
 
@@ -670,9 +690,10 @@ def solve_scvx_6dof(r0: np.ndarray, v0: np.ndarray, q0: np.ndarray,
 
 if __name__ == "__main__":
     # Quick test
+    import numpy as np
+
     from ..core.config import load_config
     from .lcvx_3dof import solve_lcvx_3dof
-    import numpy as np
 
     config = load_config("configs/vehicle.yaml")
 

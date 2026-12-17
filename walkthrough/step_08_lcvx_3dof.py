@@ -18,17 +18,15 @@ Key equations:
 - Dynamics: r' = v, v' = u/m + g, m' = -alpha*||u||
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, print_result, save_plot
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig, load_config
+from rlv_gnc.core.config import load_config
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 
 
 def main() -> int:
@@ -75,7 +73,7 @@ def main() -> int:
     v0 = init_vel
     m0 = vehicle.mass_wet
 
-    print(f"\n  Initial conditions:")
+    print("\n  Initial conditions:")
     print(f"    r0 = {r0} m")
     print(f"    v0 = {v0} m/s")
     print(f"    m0 = {m0:.1f} kg")
@@ -239,6 +237,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

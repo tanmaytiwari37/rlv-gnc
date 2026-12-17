@@ -4,7 +4,8 @@ Tests for MEKF Navigation Module
 
 import numpy as np
 import pytest
-from rlv_gnc.core.config import VehicleConfig, SensorConfig, SimConfig
+
+from rlv_gnc.core.config import VehicleConfig
 from rlv_gnc.navigation.mekf import MEKF, MEKFConfig, MEKFState
 
 

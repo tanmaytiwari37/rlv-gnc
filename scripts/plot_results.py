@@ -3,10 +3,11 @@
 Plotting utilities for RLV GNC simulation results.
 """
 
+from pathlib import Path
+
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from pathlib import Path
 
 
 def plot_simulation(log, output_path: Path = None):

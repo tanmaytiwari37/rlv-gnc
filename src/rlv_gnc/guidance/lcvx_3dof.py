@@ -10,11 +10,12 @@ Implements the lossless convexification approach for Mars/rocket landing:
 Reference: Acikmese & Ploen (2007), "Convex Programming Approach to Powered Descent Guidance"
 """
 
-import numpy as np
-import cvxpy as cp
 from dataclasses import dataclass
-from typing import Optional, Tuple
-from ..core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig, SimConfig
+
+import cvxpy as cp
+import numpy as np
+
+from ..core.config import EnvironmentConfig, GuidanceConfig, VehicleConfig
 
 
 @dataclass
@@ -160,7 +161,7 @@ class LCvX3DOF:
         # Dynamics and path constraints
         for k in range(N):
             m_k = mass_profile[k]
-            m_k1 = mass_profile[k+1]
+            _ = mass_profile[k+1]
             u_k = u[:, k]
 
             # Thrust acceleration upper bound: ||u|| <= T_max/m
@@ -188,8 +189,13 @@ class LCvX3DOF:
             # r_{k+1} = r_k + dt * v_k + dt^2/2 * (u_k/3 + u_{k+1}/6) + dt^2/2 * g
             if k < N - 1:
                 u_k1 = u[:, k+1]
-                constraints.append(v[:, k+1] == v[:, k] + dt/2 * (u_k + u_k1) + self.g_vec * dt)
-                constraints.append(r[:, k+1] == r[:, k] + dt * v[:, k] + dt**2 * (u_k/3 + u_k1/6) + self.g_vec * dt**2/2)
+                constraints.append(
+                    v[:, k+1] == v[:, k] + dt/2 * (u_k + u_k1) + self.g_vec * dt
+                )
+                constraints.append(
+                    r[:, k+1] == r[:, k] + dt * v[:, k]
+                    + dt**2 * (u_k/3 + u_k1/6) + self.g_vec * dt**2/2
+                )
             else:
                 # Last step: no u_{N}, use zero-order hold (or could use u_{N-1})
                 # For consistency with FOH, use u_k for the last interval
@@ -273,7 +279,7 @@ def solve_lcvx_3dof(r0: np.ndarray, v0: np.ndarray, m0: float,
                      r_target: np.ndarray, v_target: np.ndarray,
                      t_go: float, vehicle: VehicleConfig,
                      environment: EnvironmentConfig, guidance: GuidanceConfig,
-                     config: Optional[LCvX3DOFConfig] = None) -> dict:
+                     config: LCvX3DOFConfig | None = None) -> dict:
     """
     Convenience function to solve 3-DOF LCvx problem.
 

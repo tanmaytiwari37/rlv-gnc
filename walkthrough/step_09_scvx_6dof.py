@@ -22,21 +22,27 @@ Key equations:
 - Lossless: ||u|| <= sigma -> SOC constraint
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, print_result, print_warn, save_plot
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, GuidanceConfig, load_config
-from rlv_gnc.guidance.scvx_6dof import SCvX6DOF, SCvX6DOFConfig
-from rlv_gnc.guidance.lcvx_3dof import solve_lcvx_3dof, LCvX3DOFConfig
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
+from rlv_gnc.core.config import load_config
 from rlv_gnc.core.integrator import rk4_step_6dof
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
 from rlv_gnc.dynamics.actuators import create_actuators
+from rlv_gnc.dynamics.atmosphere import create_atmosphere
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
+from rlv_gnc.guidance.lcvx_3dof import LCvX3DOFConfig, solve_lcvx_3dof
+from rlv_gnc.guidance.scvx_6dof import SCvX6DOF, SCvX6DOFConfig
 
 
 def main() -> int:
@@ -89,7 +95,7 @@ def main() -> int:
         omega=init_omega
     )
 
-    print(f"\n  Initial state:")
+    print("\n  Initial state:")
     print(f"    pos = {state0[IDX_POS]} m")
     print(f"    vel = {state0[IDX_VEL]} m/s")
     print(f"    quat = {state0[IDX_QUAT]}")
@@ -493,6 +499,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

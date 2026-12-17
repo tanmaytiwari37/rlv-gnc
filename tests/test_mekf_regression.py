@@ -6,14 +6,12 @@ Perfect sensors + zero initial error -> max position error < 0.01 m over flight.
 """
 
 import numpy as np
-import pytest
-from scipy.stats import chi2
 
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15
+from rlv_gnc.core.config import SensorConfig, load_config
 from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 
 def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int = 0):
@@ -66,7 +64,7 @@ def generate_sensor_data(truth_log: dict, sensor_config: SensorConfig, seed: int
 def run_mekf_offline(imu_meas, gnss_meas, radar_meas, sensor_config: SensorConfig,
                      truth_log, true_bias_history, seed=0, init_scale=1.0):
     """Run MEKF15 offline over sensor data with corrected timing."""
-    from rlv_gnc.core.quaternion import quat_mul, quat_normalize
+    from rlv_gnc.core.quaternion import quat_mul
 
     mekf = create_mekf15(sensor_config)
     rng = np.random.default_rng(seed + 1000)

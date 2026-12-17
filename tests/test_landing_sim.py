@@ -12,8 +12,8 @@ Also tests failure cases:
 - Thrust drop (15s, 0.90x): plant thrust drops 10%, unknown to controller/filter
 """
 
-import pytest
 import numpy as np
+import pytest
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation import simulate_landing

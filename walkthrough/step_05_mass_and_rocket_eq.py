@@ -16,20 +16,22 @@ Key equations:
 - Numerical: v_final - v_initial should match Δv
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS, G0
-)
+import sys
+
+import numpy as np
+from _helpers import G0, print_banner, print_fail_causes, print_result, save_plot
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, load_config
-from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
-)
+from rlv_gnc.core.config import load_config
 from rlv_gnc.core.integrator import rk4_step_6dof
 from rlv_gnc.dynamics.actuators import create_actuators
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_MASS,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 
 
 def main() -> int:
@@ -227,6 +229,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

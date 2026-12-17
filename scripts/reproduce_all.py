@@ -7,10 +7,11 @@ demo seed 0 (--no-open) and prints one PASS/FAIL summary table.
 Monte Carlo only with `--mc` (passes --num-runs 100).
 """
 from __future__ import annotations
-import sys
-import subprocess
+
 import argparse
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 # Ensure src is in path

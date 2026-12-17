@@ -11,27 +11,31 @@ Executes different components at their specified rates:
 Uses a fixed-step scheduler with sub-cycling.
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional, Callable
-from collections import defaultdict
 
-from ..core.config import VehicleConfig, EnvironmentConfig, SimConfig, GuidanceConfig, ControlConfig, SensorConfig
-from ..dynamics.rigid_body_6dof import (
-    State6DOF,
-    rigid_body_ode,
-    make_initial_state,
-    IDX_POS,
-    IDX_VEL,
-    IDX_QUAT,
-    IDX_OMEGA,
+import numpy as np
+
+from ..control.tv_lqr import TVLQR, TVLQRConfig
+from ..core.config import (
+    ControlConfig,
+    EnvironmentConfig,
+    GuidanceConfig,
+    SensorConfig,
+    SimConfig,
+    VehicleConfig,
 )
 from ..core.quaternion import quat_to_dcm
-from ..dynamics.atmosphere import AtmosphereModel, create_atmosphere
-from ..dynamics.actuators import ActuatorModel, create_actuators
-from ..guidance.trajectory import Trajectory
+from ..dynamics.actuators import create_actuators
+from ..dynamics.atmosphere import create_atmosphere
+from ..dynamics.rigid_body_6dof import (
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 from ..guidance.replanner import GuidanceReplanner, ReplanConfig
-from ..control.tv_lqr import TVLQR, TVLQRConfig
 from ..navigation.mekf import MEKF, MEKFConfig
 
 
@@ -356,15 +360,15 @@ class MultiRateScheduler:
         from ..core.integrator import rk4_step_6dof
         from ..dynamics.rigid_body_6dof import rigid_body_ode_numba
 
-        # Pack vehicle data for numba ODE
-        vehicle_data = (
+        # Vehicle and env data packed for numba ODE (currently passed individually)
+        _vehicle_data = (
             self.vehicle.mass_wet, self.vehicle.mass_dry, self.vehicle.Isp,
             self.vehicle.thrust_max, self.vehicle.thrust_min,
             np.array(self.vehicle.engine_offset),
             np.array(self.vehicle.inertia_wet), np.array(self.vehicle.inertia_dry),
             self.vehicle.S_ref, np.array(self.vehicle.C_A), np.array(self.vehicle.cp_offset)
         )
-        env_data = (self.environment.g,)
+        _env_data = (self.environment.g,)
 
         self.true_state = rk4_step_6dof(
             rigid_body_ode_numba,
@@ -379,7 +383,6 @@ class MultiRateScheduler:
     def _nav_step(self, t: float):
         """Navigation filter step."""
         # Simulate IMU measurements from true state
-        from ..dynamics.rigid_body_6dof import rigid_body_ode
 
         # Compute true acceleration and angular velocity
         # Use current true state and control to get derivatives
@@ -411,8 +414,10 @@ class MultiRateScheduler:
         omega_true_B = self.true_state[IDX_OMEGA]
 
         # Add sensor noise
-        accel_meas = accel_true_B + np.random.randn(3) * self.sensor_config.accel_noise * np.sqrt(self.sensor_config.imu_rate)
-        gyro_meas = omega_true_B + np.random.randn(3) * self.sensor_config.gyro_noise * np.sqrt(self.sensor_config.imu_rate)
+        accel_noise_std = self.sensor_config.accel_noise * np.sqrt(self.sensor_config.imu_rate)
+        gyro_noise_std = self.sensor_config.gyro_noise * np.sqrt(self.sensor_config.imu_rate)
+        accel_meas = accel_true_B + np.random.randn(3) * accel_noise_std
+        gyro_meas = omega_true_B + np.random.randn(3) * gyro_noise_std
 
         # IMU propagation
         self.nav_filter.predict_imu(accel_meas, gyro_meas, self.dt_nav)

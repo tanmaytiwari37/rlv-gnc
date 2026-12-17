@@ -1,10 +1,11 @@
 import numpy as np
+
+from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
 from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
+from rlv_gnc.dynamics.rigid_body_6dof import IDX_OMEGA, IDX_POS, IDX_QUAT, IDX_VEL, make_initial_state
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
-from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
 
 config = load_config('../configs/vehicle.yaml')
 vehicle = config.vehicle
@@ -191,8 +192,8 @@ a_des_I[0] = np.clip(a_des_I[0], thrust_accel_min - g, thrust_accel_max - g)
 a_des_I[1] = np.clip(a_des_I[1], -max_net_accel_xy, max_net_accel_xy)
 a_des_I[2] = np.clip(a_des_I[2], -max_net_accel_xy, max_net_accel_xy)
 print('a_des_I (after clip):', a_des_I)
-print('  bounds x: [{:.1f}, {:.1f}]'.format(thrust_accel_min - g, thrust_accel_max - g))
-print('  bounds y,z: [{:.1f}, {:.1f}]'.format(-max_net_accel_xy, max_net_accel_xy))
+print(f'  bounds x: [{thrust_accel_min - g:.1f}, {thrust_accel_max - g:.1f}]')
+print(f'  bounds y,z: [{-max_net_accel_xy:.1f}, {max_net_accel_xy:.1f}]')
 
 # Inner loop: desired thrust direction
 g_vec = np.array([-9.81, 0.0, 0.0])

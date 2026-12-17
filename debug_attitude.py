@@ -3,8 +3,9 @@ Confirm mekf15 attitude injection is q_hat = q_hat ⊗ δq (right-multiplied, bo
 matching the metric dq = q_hat* ⊗ q_true.
 """
 import numpy as np
+
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize
 from rlv_gnc.navigation.mekf15 import MEKF15, MEKFConfig
-from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm, quat_conj
 
 # Create a simple test
 config = MEKFConfig(

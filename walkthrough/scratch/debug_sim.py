@@ -1,13 +1,21 @@
 import numpy as np
+
+from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
 from rlv_gnc.core.config import load_config
+from rlv_gnc.core.integrator import rk4_step_6dof
+from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
+from rlv_gnc.dynamics.actuators import create_actuators
+from rlv_gnc.dynamics.atmosphere import create_atmosphere
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm, quat_mul, quat_conj
-from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
-from rlv_gnc.core.integrator import rk4_step_6dof
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
-from rlv_gnc.dynamics.actuators import create_actuators
 
 config = load_config('../configs/vehicle.yaml')
 vehicle = config.vehicle

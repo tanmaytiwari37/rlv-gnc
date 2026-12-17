@@ -6,15 +6,17 @@ that tilt_ref is zero (or very close to zero) after the LCvX final time t_f.
 """
 
 import sys
-import numpy as np
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
 from run_mc import run_single_mc
-from rlv_gnc.simulation.landing_sim import simulate_landing
+
 from rlv_gnc.core.config import load_config
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 
 def test_tilt_ref_zero_after_tf():
@@ -33,9 +35,10 @@ def test_tilt_ref_zero_after_tf():
     np.random.seed(seed)
 
     from run_mc import DISPERSIONS
+
+    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
     from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
     from rlv_gnc.guidance.trajectory import Trajectory
-    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 
     vehicle = cfg.vehicle
     env = cfg.environment

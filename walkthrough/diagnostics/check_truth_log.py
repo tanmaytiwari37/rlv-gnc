@@ -1,7 +1,8 @@
 import numpy as np
+
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing
 from rlv_gnc.core.quaternion import quat_mul
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 res = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)

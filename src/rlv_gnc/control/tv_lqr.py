@@ -19,30 +19,21 @@ Architecture: Cascaded TV-LQR (q_ref tracking with correct gimbal axis mapping)
   Feedforward: gimbal from outer loop acceleration correction in REFERENCE body frame
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional
-from ..core.config import VehicleConfig, ControlConfig, SimConfig
+
+import numpy as np
+
+from ..core.config import ControlConfig, SimConfig, VehicleConfig
 from ..core.quaternion import (
-    quat_mul,
-    quat_conj,
-    quat_to_dcm,
-    quat_normalize,
-    quat_error,
-    quat_log,
     quat_between_vectors,
+    quat_to_dcm,
 )
 from ..dynamics.rigid_body_6dof import (
-    State6DOF,
-    IDX_POS,
-    IDX_VEL,
-    IDX_QUAT,
     IDX_OMEGA,
-    IDX_MASS,
-    compute_mass,
-    compute_inertia,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
 )
-from ..core.config import VehicleConfig
 from ..guidance.trajectory import Trajectory, TrajectoryPoint
 
 
@@ -130,19 +121,19 @@ class TVLQR:
         self.gimbal_rate_max = np.radians(vehicle.gimbal_rate_max_deg_s)  # 20 deg/s = 0.349 rad/s
 
         # Reference trajectory
-        self.reference_trajectory: Optional[Trajectory] = None
+        self.reference_trajectory: Trajectory | None = None
 
         # Outer loop gain schedule: [K(t) for each time step] - 3x6
         self.gain_schedule: list[np.ndarray] = []
 
         # Previous desired net acceleration for rate limiting (legacy)
-        self.a_des_I_prev: Optional[np.ndarray] = None
+        self.a_des_I_prev: np.ndarray | None = None
 
         # Previous outer loop correction for rate limiting
-        self.a_cmd_correction_prev: Optional[np.ndarray] = None
+        self.a_cmd_correction_prev: np.ndarray | None = None
 
         # Previous gimbal command for rate limiting
-        self.gimbal_cmd_prev: Optional[np.ndarray] = None
+        self.gimbal_cmd_prev: np.ndarray | None = None
 
         # Anti-windup state for inner loop feedback
         self.gimbal_fb_integral = np.zeros(2)  # [pitch, yaw] integral
@@ -280,8 +271,10 @@ class TVLQR:
         Compute cascaded TV-LQR + Gimbal PD control command (q_des tracking).
 
         Architecture:
-        - Outer loop (TV-LQR): Position/Velocity control (6 states) -> desired NET acceleration in inertial frame
-        - Inner loop: Track DESIRED attitude (q_des) from corrected thrust direction using PD feedback
+        - Outer loop (TV-LQR): Position/Velocity control (6 states)
+          -> desired NET acceleration in inertial frame
+        - Inner loop: Track DESIRED attitude (q_des) from corrected thrust direction
+          using PD feedback
           Gimbal axis mapping (from dynamics: engine at [-10,0,0]):
             - gimbal_x (index 0, δx) -> Mz = -10*T*δx (yaw moment) -> controls body Z (yaw)
             - gimbal_y (index 1, δy) -> My = +10*T*δy (pitch moment) -> controls body Y (pitch)
@@ -331,7 +324,7 @@ class TVLQR:
 
         # Reference NET acceleration in inertial frame (thrust_accel + gravity)
         g_vec = np.array([-9.81, 0.0, 0.0])
-        a_ref_I = thrust_accel_ref_I + g_vec
+        _ = thrust_accel_ref_I + g_vec
 
         # Anti-windup: Limit THRUST VECTOR in body frame to achievable range
         # Work in REFERENCE BODY FRAME for gimbal authority limits
@@ -386,7 +379,10 @@ class TVLQR:
                 a_cmd_correction[1:3] = self.a_cmd_correction_prev[1:3] + scale * da_corr[1:3]
             da_vert = abs(a_cmd_correction[0] - self.a_cmd_correction_prev[0])
             if da_vert > da_max:
-                a_cmd_correction[0] = self.a_cmd_correction_prev[0] + np.sign(a_cmd_correction[0] - self.a_cmd_correction_prev[0]) * da_max
+                a_cmd_correction[0] = (
+                    self.a_cmd_correction_prev[0]
+                    + np.sign(a_cmd_correction[0] - self.a_cmd_correction_prev[0]) * da_max
+                )
         self.a_cmd_correction_prev = a_cmd_correction.copy()
 
         # Apply rate-limited correction to get desired thrust acceleration
@@ -405,7 +401,10 @@ class TVLQR:
             ortho = thrust_dir_des_I - cos_angle * thrust_dir_ref_I
             ortho_norm = np.linalg.norm(ortho)
             if ortho_norm > 1e-12:
-                thrust_dir_des_I = np.cos(max_angle) * thrust_dir_ref_I + np.sin(max_angle) * ortho / ortho_norm
+                thrust_dir_des_I = (
+                    np.cos(max_angle) * thrust_dir_ref_I
+                    + np.sin(max_angle) * ortho / ortho_norm
+                )
             else:
                 thrust_dir_des_I = thrust_dir_ref_I
             # Preserve thrust magnitude
@@ -413,8 +412,8 @@ class TVLQR:
             # Recompute correction after constraint (for feedforward consistency)
             a_cmd_correction = thrust_accel_des_I - thrust_accel_ref_I
 
-        # Desired NET acceleration (for reference)
-        a_des_I = thrust_accel_des_I + g_vec
+        # Desired NET acceleration (for reference) - unused
+        _ = thrust_accel_des_I + g_vec
 
         # --- INNER LOOP: q_des Tracking with Feedforward (corrected architecture) ---
         thrust_accel_des_mag = np.linalg.norm(thrust_accel_des_I)
@@ -436,8 +435,8 @@ class TVLQR:
         else:
             omega_des = np.array([0.0, 0.0, 0.0])
 
-        # Reference mass for feedforward computation
-        mass_ref = ref_point.mass
+        # Reference mass for feedforward computation (unused)
+        _ = ref_point.mass
 
         # Current state
         q_curr = nav_state[IDX_QUAT]
@@ -497,8 +496,14 @@ class TVLQR:
         # BLENDED: Kp * att_err + Kd * (blend * omega_err - (1-blend) * omega_curr)
         # = Kp * att_err + Kd * (blend * omega_des - omega_curr)
         # This gives partial rate tracking feedforward while maintaining damping stability
-        gimbal_fb_y_raw =  +self.Kp_gimbal * att_err_body[1] + self.Kd_gimbal * (blend * omega_err_body[1] - (1.0 - blend) * omega_curr[1])
-        gimbal_fb_x_raw =  -self.Kp_gimbal * att_err_body[2] - self.Kd_gimbal * (blend * omega_err_body[2] - (1.0 - blend) * omega_curr[2])
+        gimbal_fb_y_raw = (
+            +self.Kp_gimbal * att_err_body[1]
+            + self.Kd_gimbal * (blend * omega_err_body[1] - (1.0 - blend) * omega_curr[1])
+        )
+        gimbal_fb_x_raw = (
+            -self.Kp_gimbal * att_err_body[2]
+            - self.Kd_gimbal * (blend * omega_err_body[2] - (1.0 - blend) * omega_curr[2])
+        )
 
         # Anti-windup: limit feedback to full gimbal authority
         gimbal_fb_max = np.radians(self.vehicle.gimbal_max_deg)
@@ -558,7 +563,15 @@ class TVLQR:
             C_IB_curr = quat_to_dcm(q_curr)
             x_body_I = C_IB_curr[:, 0]
             tilt = np.degrees(np.arccos(np.clip(x_body_I[0], -1, 1)))
-            print(f"  [TVLQR] t={current_time:.1f}: q_des={q_des}, q_curr={q_curr}, att_err_body={np.degrees(att_err_body)}, omega_err_body={np.degrees(omega_err_body)}, gimbal_fb=[{np.degrees(gimbal_fb_x):.1f},{np.degrees(gimbal_fb_y):.1f}]deg, gimbal_ff=[{np.degrees(gimbal_ff_x):.1f},{np.degrees(gimbal_ff_y):.1f}]deg, gimbal_ref=[{np.degrees(gimbal_ref_x):.1f},{np.degrees(gimbal_ref_y):.1f}]deg, tilt={tilt:.1f}deg, thrust={thrust_mag_des:.0f}")
+            print(
+                f"  [TVLQR] t={current_time:.1f}: q_des={q_des}, q_curr={q_curr}, "
+                f"att_err_body={np.degrees(att_err_body)}, "
+                f"omega_err_body={np.degrees(omega_err_body)}, "
+                f"gimbal_fb=[{np.degrees(gimbal_fb_x):.1f},{np.degrees(gimbal_fb_y):.1f}]deg, "
+                f"gimbal_ff=[{np.degrees(gimbal_ff_x):.1f},{np.degrees(gimbal_ff_y):.1f}]deg, "
+                f"gimbal_ref=[{np.degrees(gimbal_ref_x):.1f},{np.degrees(gimbal_ref_y):.1f}]deg, "
+                f"tilt={tilt:.1f}deg, thrust={thrust_mag_des:.0f}"
+            )
 
         return thrust_cmd, gimbal_cmd
 
@@ -580,7 +593,7 @@ def solve_riccati_backward(A_seq: list[np.ndarray], B_seq: list[np.ndarray],
         List of gain matrices K[k] for k=0..N-2
     """
     N = len(A_seq) + 1
-    nx = Q.shape[0]
+    _ = Q.shape[0]
 
     if P_terminal is None:
         P_next = Q.copy()

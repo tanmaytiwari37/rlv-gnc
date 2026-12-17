@@ -7,15 +7,14 @@ recovers the true trajectory from simulate_landing() over the first 20 seconds.
 This validates the IMU sensor model and the strapdown integration equations.
 """
 
-import numpy as np
-import pytest
-import yaml
 import tempfile
 
-from rlv_gnc.core.config import load_config, SensorConfig
+import numpy as np
+import yaml
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 from rlv_gnc.simulation import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite, IMUMeasurement
-from rlv_gnc.core.quaternion import quat_mul, quat_to_dcm, quat_normalize, quat_exp
 
 
 def run_strapdown_test():
@@ -23,7 +22,7 @@ def run_strapdown_test():
 
     # Load config and create a version with 500 Hz truth log (dt_nav = 0.002)
     # This matches the plant rate so strapdown RK4 matches simulation RK4
-    with open("configs/vehicle.yaml", "r") as f:
+    with open("configs/vehicle.yaml") as f:
         config_dict = yaml.safe_load(f)
     config_dict["sim"]["dt_nav"] = 0.002  # 500 Hz truth log
 

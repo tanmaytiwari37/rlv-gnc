@@ -18,21 +18,26 @@ Key equations:
 - Rotation of vector: v_I = C_IB(q) @ v_B
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
+import sys
+
+import numpy as np
 from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes,
-    save_plot, quat_to_dcm_simple, quat_mul_simple, quat_exp_simple,
-    LOGS
+    print_banner,
+    print_fail_causes,
+    print_result,
+    print_warn,
 )
 
 # Import project's quaternion functions
 from rlv_gnc.core.quaternion import (
-    quat_mul, quat_conj, quat_to_dcm, quat_normalize,
-    quat_exp, quat_log, quat_error
+    quat_conj,
+    quat_exp,
+    quat_mul,
+    quat_normalize,
+    quat_to_dcm,
 )
-from rlv_gnc.dynamics.rigid_body_6dof import IDX_QUAT, IDX_OMEGA
+from rlv_gnc.dynamics.rigid_body_6dof import IDX_OMEGA, IDX_QUAT
 
 
 def main() -> int:
@@ -112,8 +117,8 @@ def main() -> int:
     # --- 3. Frame convention: UEN or NED? ---
     print("\n  3. Inertial frame convention (from dynamics/gravity):")
     # Check gravity vector in dynamics
-    from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode, IDX_MASS
-    from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig
+    from rlv_gnc.core.config import EnvironmentConfig, VehicleConfig
+    from rlv_gnc.dynamics.rigid_body_6dof import IDX_MASS, rigid_body_ode
 
     vehicle = VehicleConfig()
     env = EnvironmentConfig()
@@ -173,8 +178,7 @@ def main() -> int:
     print("\n  6. State vector quaternion indices:")
     print(f"    IDX_QUAT = {IDX_QUAT} (should be slice(6,10) for 13-state)")
     print(f"    IDX_OMEGA = {IDX_OMEGA} (should be slice(10,13))")
-    from rlv_gnc.dynamics.rigid_body_6dof import State6DOF
-    print(f"    State6DOF: pos[0:3], vel[3:6], quat[6:10], omega[10:13]")
+    print("    State6DOF: pos[0:3], vel[3:6], quat[6:10], omega[10:13]")
 
     # --- Summary ---
     print(f"\n{'='*72}")

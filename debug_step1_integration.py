@@ -2,13 +2,12 @@
 Debug the integration mismatch between plant (RK4) and filter (trapezoidal)
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
-from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
+
+from rlv_gnc.core.config import SensorConfig, load_config
 from rlv_gnc.core.integrator import rk4_step_6dof
+from rlv_gnc.core.quaternion import quat_conj, quat_mul, quat_to_dcm
+from rlv_gnc.dynamics.rigid_body_6dof import IDX_OMEGA, IDX_POS, IDX_QUAT, IDX_VEL, rigid_body_ode
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 
@@ -64,13 +63,12 @@ omega_B_truth = omega_B_truth[unique_indices]
 a_I_truth = a_I_truth[unique_indices]
 
 # Get the plant's actual initial state (at t=0) by re-running one plant step
+from rlv_gnc.control.cascade import CascadeConfig, CascadeController
+from rlv_gnc.dynamics.actuators import create_actuators
+from rlv_gnc.dynamics.atmosphere import create_atmosphere
 from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.control.cascade import CascadeController, CascadeConfig
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
-from rlv_gnc.dynamics.actuators import create_actuators
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_between_vectors
 
 vehicle = cfg.vehicle
 env = cfg.environment
@@ -109,7 +107,7 @@ init_yaw = np.degrees(2.0 * init_q[1])
 x0 = make_initial_state(sim_cfg.init_altitude, sim_cfg.init_downrange,
     np.array(sim_cfg.init_velocity), (0., init_pitch, init_yaw), (0.,0.,0.), vehicle.mass_wet)
 
-print(f"Plant initial state (t=0):")
+print("Plant initial state (t=0):")
 print(f"  r = {x0[IDX_POS]}")
 print(f"  v = {x0[IDX_VEL]}")
 print(f"  q = {x0[IDX_QUAT]}")
@@ -152,20 +150,20 @@ x1 = rk4_step_6dof(rigid_body_ode, x0, u, dt_p, t=0,
     vehicle=vehicle, env=env, atmosphere_rho=rho, wind_vel=wind,
     thrust_actual=th_act, gimbal_actual=gim_act)
 
-print(f"\nPlant state after 1 step (t=0.002):")
+print("\nPlant state after 1 step (t=0.002):")
 print(f"  r = {x1[IDX_POS]}")
 print(f"  v = {x1[IDX_VEL]}")
 print(f"  q = {x1[IDX_QUAT]}")
 print(f"  omega = {x1[IDX_OMEGA]}")
 
 # Compare with truth_log[0] (t=0.002)
-print(f"\nTruth log[0] (t=0.002):")
+print("\nTruth log[0] (t=0.002):")
 print(f"  r = {r_I_truth[0]}")
 print(f"  v = {v_I_truth[0]}")
 print(f"  q = {q_truth[0]}")
 print(f"  omega = {omega_B_truth[0]}")
 
-print(f"\nDifference:")
+print("\nDifference:")
 print(f"  dr = {x1[IDX_POS] - r_I_truth[0]}")
 print(f"  dv = {x1[IDX_VEL] - v_I_truth[0]}")
 # Quaternion difference

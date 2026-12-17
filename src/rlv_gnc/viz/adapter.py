@@ -6,8 +6,11 @@ plain-numpy dict format expected by landing_view.build_figure() and landing_view
 """
 
 from __future__ import annotations
-import numpy as np
+
 from typing import Any
+
+import numpy as np
+
 from ..simulation.landing_sim import SimulationResult
 
 
@@ -76,7 +79,8 @@ def result_to_view_data(result: SimulationResult, seed: int | None, nav: str) ->
             'throttle': result.control_log['throttle_cmd'],
             'thrust_kN': result.control_log['thrust_kN'],
             'gimbal_deg': gimbal_deg_2,
-            'tilt_ref': result.control_log['tilt_cmd'],  # Note: we don't have tilt_ref in control_log, using tilt_cmd as fallback
+            'tilt_ref': result.control_log['tilt_cmd'],
+            # Note: control_log has tilt_cmd but not tilt_ref; using tilt_cmd as fallback
             'tilt_cmd': result.control_log['tilt_cmd'],
             'tilt_act': result.control_log['tilt_act'],
         }

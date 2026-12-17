@@ -13,12 +13,13 @@ Quaternion: Hamilton scalar-first q_I←B (body to inertial)
 """
 
 from __future__ import annotations
-import numpy as np
+
 from dataclasses import dataclass
-from typing import Optional, Tuple
+
+import numpy as np
 
 from ..core.config import SensorConfig
-from ..core.quaternion import quat_mul, quat_to_dcm, quat_normalize, quat_exp
+from ..core.quaternion import quat_mul, quat_normalize, quat_to_dcm
 
 
 def skew_symmetric(v: np.ndarray) -> np.ndarray:
@@ -40,7 +41,7 @@ class MEKFState:
     b_g: np.ndarray      # Gyro bias [rad/s] (3,)
     P: np.ndarray        # Error covariance (15, 15)
 
-    def copy(self) -> 'MEKFState':
+    def copy(self) -> MEKFState:
         return MEKFState(
             r_I=self.r_I.copy(),
             v_I=self.v_I.copy(),
@@ -71,7 +72,7 @@ class MEKFConfig:
     g: float = 9.81
 
     @classmethod
-    def from_sensor_config(cls, config: SensorConfig, g: float = 9.81) -> 'MEKFConfig':
+    def from_sensor_config(cls, config: SensorConfig, g: float = 9.81) -> MEKFConfig:
         return cls(
             sigma_a=config.accel_noise,
             sigma_g=config.gyro_noise,
@@ -117,9 +118,9 @@ class MEKF15:
         self.IDX_DBG = slice(12, 15)
 
     def initialize(self, r_I: np.ndarray, v_I: np.ndarray, q_IB: np.ndarray,
-                   P0: Optional[np.ndarray] = None,
-                   b_a: Optional[np.ndarray] = None,
-                   b_g: Optional[np.ndarray] = None) -> MEKFState:
+                   P0: np.ndarray | None = None,
+                   b_a: np.ndarray | None = None,
+                   b_g: np.ndarray | None = None) -> MEKFState:
         """Initialize MEKF state."""
         if b_a is None:
             b_a = np.zeros(3)
@@ -312,7 +313,7 @@ class MEKF15:
         H[0, self.IDX_DR] = (1.0 / c_hat) * e1
 
         # Attitude part: (h_hat / c_hat^2) * e1^T C_hat [e1 x]
-        C_e1 = C_hat @ e1  # First column of C_hat
+        _ = C_hat @ e1  # First column of C_hat (unused)
         e1_cross = skew_symmetric(e1)
         H[0, self.IDX_DTHETA] = (h_hat / (c_hat * c_hat)) * (e1 @ C_hat @ e1_cross)
 
@@ -370,9 +371,9 @@ class MEKF15:
 
     def step(self, state: MEKFState, a_meas: np.ndarray, w_meas: np.ndarray,
              dt: float,
-             gnss_pos: Optional[np.ndarray] = None,
-             gnss_vel: Optional[np.ndarray] = None,
-             radar_alt: Optional[float] = None) -> MEKFState:
+             gnss_pos: np.ndarray | None = None,
+             gnss_vel: np.ndarray | None = None,
+             radar_alt: float | None = None) -> MEKFState:
         """
         Full MEKF step: predict + optional updates.
 
@@ -431,10 +432,10 @@ if __name__ == "__main__":
     w_meas = np.zeros(3)
     dt = 0.01
 
-    for i in range(10):
+    for _i in range(10):
         state = mekf.predict(state, a_meas, w_meas, dt)
 
-    print(f"\nAfter 10 predict steps:")
+    print("\nAfter 10 predict steps:")
     print(f"  r={state.r_I}")
     print(f"  v={state.v_I}")
     print(f"  q={state.q_IB}")

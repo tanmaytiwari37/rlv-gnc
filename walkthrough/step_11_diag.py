@@ -7,11 +7,11 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import chi2
 
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
+from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_conj, quat_error, quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import MEKFConfig, create_mekf15
 from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import MEKF15, MEKFConfig, create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_error, quat_mul, quat_conj, quat_normalize
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 
 def compute_attitude_split(q_true: np.ndarray, q_est: np.ndarray) -> tuple:

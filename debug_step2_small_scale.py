@@ -4,9 +4,10 @@ Step 2: Propagation-only test with SMALL scale
 - Use different scales of P0
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 
 cfg = load_config()
 
@@ -137,7 +138,7 @@ for scale in scales:
 
             all_rel_diffs[seed, b_idx] = rel_diff
 
-    print(f"Relative difference:")
+    print("Relative difference:")
     for b_idx, name in enumerate(block_names):
         rel_diffs = all_rel_diffs[:, b_idx]
         print(f"  {name:4s}: mean={np.mean(rel_diffs):.4e}, max={np.max(rel_diffs):.4e}")

@@ -5,13 +5,18 @@ When actual mass is 10% lower than reference mass, the commanded thrust must equ
 (actual mass) * (g + correction), not (ref mass) * (...).
 """
 import numpy as np
-from rlv_gnc.control.cascade import CascadeController, CascadeConfig
+
+from rlv_gnc.control.cascade import CascadeConfig, CascadeController
 from rlv_gnc.core.config import (
-    VehicleConfig, EnvironmentConfig, SensorConfig,
-    GuidanceConfig, ControlConfig, SimConfig, Config
+    Config,
+    ControlConfig,
+    EnvironmentConfig,
+    GuidanceConfig,
+    SensorConfig,
+    SimConfig,
+    VehicleConfig,
 )
-from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
-from rlv_gnc.core.quaternion import quat_between_vectors
+from rlv_gnc.guidance.trajectory import Trajectory
 
 
 def make_config():

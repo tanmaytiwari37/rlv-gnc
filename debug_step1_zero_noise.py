@@ -7,11 +7,12 @@ Step 1c: Zero-noise test with proper timing
 - Filter must track truth to ~1e-6
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_to_dcm
 from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.navigation.sensors import SensorSuite
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 
@@ -152,7 +153,7 @@ v0 = np.array(cfg.sim.init_velocity)
 # Use first truth q as proxy for t=0 q (difference is ~1e-5 rad)
 q0 = q_truth[0].copy()
 
-print(f"\nFilter initial conditions:")
+print("\nFilter initial conditions:")
 print(f"  r0 = {r0}")
 print(f"  v0 = {v0}")
 print(f"  q0 = {q0}")
@@ -163,7 +164,7 @@ P0 = np.diag([1e-12]*3 + [1e-12]*3 + [1e-12]*3 + [1e-12]*3 + [1e-12]*3)
 mekf = create_mekf15(filter_config)
 state = mekf.initialize(r0, v0, q0, P0=P0, b_a=np.zeros(3), b_g=np.zeros(3))
 
-print(f"\nInitialized filter at t=0:")
+print("\nInitialized filter at t=0:")
 print(f"  r = {state.r_I}")
 print(f"  v = {state.v_I}")
 print(f"  q = {state.q_IB}")
@@ -227,7 +228,7 @@ for i, imu in enumerate(imu_meas):
     if first_diverge is None and (pos_err > 1e-6 or vel_err > 1e-6 or att_err > 1e-6):
         first_diverge = (i, t, pos_err, vel_err, np.degrees(att_err), dr, dv, dtheta)
 
-print(f"\nMaximum errors over full trajectory:")
+print("\nMaximum errors over full trajectory:")
 print(f"  max_pos_err = {max_pos_err:.2e}")
 print(f"  max_vel_err = {max_vel_err:.2e}")
 print(f"  max_att_err = {np.degrees(max_att_err):.2e} deg")

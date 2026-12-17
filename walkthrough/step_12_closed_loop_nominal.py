@@ -18,18 +18,14 @@ Key equations:
 - Plant integrates at 500Hz with actuator dynamics
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, print_result, save_plot
 
 # Project imports
-from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.scheduler import (
-    MultiRateScheduler, SchedulerConfig, run_closed_loop_simulation
-)
+from rlv_gnc.simulation.scheduler import run_closed_loop_simulation
 
 
 def main() -> int:
@@ -304,6 +300,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

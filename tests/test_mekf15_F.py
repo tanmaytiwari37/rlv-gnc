@@ -6,11 +6,10 @@ actual error should ≈ Phi @ dx0 (second-order agreement).
 """
 
 import numpy as np
-from numpy.random import Generator, PCG64
 
 from rlv_gnc.core.config import SensorConfig
-from rlv_gnc.navigation.mekf15 import MEKF15, MEKFState, MEKFConfig, create_mekf15
 from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 
 
 def test_F_matrix_check():
@@ -184,7 +183,7 @@ def test_F_matrix_check():
 
     print("-"*70)
     print(f"Max relative error: {max_rel_err:.6f}")
-    print(f"Threshold: 1e-2 (second-order agreement expected for dx~0.1 rad)")
+    print("Threshold: 1e-2 (second-order agreement expected for dx~0.1 rad)")
     print("="*70)
 
     # Check that max relative error < 1e-2

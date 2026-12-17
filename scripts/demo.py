@@ -5,8 +5,9 @@ Single-run landing viewer.
 Runs one landing simulation and produces an interactive HTML file using Plotly.
 """
 from __future__ import annotations
-import sys
+
 import argparse
+import sys
 import webbrowser
 from pathlib import Path
 
@@ -15,15 +16,22 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.viz.landing_view import save_html
 from rlv_gnc.viz.adapter import result_to_view_data
+from rlv_gnc.viz.landing_view import save_html
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run a single landing and open interactive HTML viewer")
+    parser = argparse.ArgumentParser(
+        description="Run a single landing and open interactive HTML viewer"
+    )
     parser.add_argument("--seed", type=int, default=0, help="Random seed (default: 0)")
-    parser.add_argument("--nav", choices=["truth", "mekf"], default="mekf", help="Navigation mode (default: mekf)")
-    parser.add_argument("--no-open", action="store_true", help="Do not open the HTML in browser")
+    parser.add_argument(
+        "--nav", choices=["truth", "mekf"], default="mekf",
+        help="Navigation mode (default: mekf)"
+    )
+    parser.add_argument(
+        "--no-open", action="store_true", help="Do not open the HTML in browser"
+    )
     args = parser.parse_args()
 
     print(f"Running seed={args.seed}, nav={args.nav}...")

@@ -14,23 +14,24 @@ Runs:
    thrust_scale, wind, |dr0|, |dv0|; then FAILED mean vs PASSED mean per column.
 """
 from __future__ import annotations
+
 import sys
-import json
-import numpy as np
-from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from typing import Dict, List, Any, Optional, Tuple
+from pathlib import Path
+from typing import Any
+
+import numpy as np
 
 # Ensure src is in path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig, solve_lcvx_3dof
-from rlv_gnc.guidance.trajectory import Trajectory
 from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
+    make_initial_state,
 )
+from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
+from rlv_gnc.guidance.trajectory import Trajectory
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 # Dispersion definitions matching run_mc.py
 DISPERSIONS = {
@@ -47,7 +48,7 @@ DISPERSIONS = {
 }
 
 
-def run_single_diagnosis(seed: int) -> Dict[str, Any]:
+def run_single_diagnosis(seed: int) -> dict[str, Any]:
     """Run one diagnosis case and return detailed data."""
     cfg = load_config()
     np.random.seed(seed)
@@ -225,7 +226,7 @@ def run_single_diagnosis(seed: int) -> Dict[str, Any]:
     }
 
 
-def print_1hz_table(seed: int, table_rows: List[Dict]) -> str:
+def print_1hz_table(seed: int, table_rows: list[dict]) -> str:
     """Format 1 Hz table as string."""
     lines = []
     lines.append(f"\n{'='*160}")

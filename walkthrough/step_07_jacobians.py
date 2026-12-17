@@ -16,20 +16,25 @@ Key equations:
 - Central difference: df/dx ≈ (f(x+h) - f(x-h)) / (2h)
 """
 from __future__ import annotations
-import sys
-import numpy as np
 
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+import sys
+
+import numpy as np
+from _helpers import print_banner, print_fail_causes, save_plot
+
+from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
 
 # Project imports
-from rlv_gnc.core.config import VehicleConfig, EnvironmentConfig, ControlConfig, SimConfig, load_config
+from rlv_gnc.core.config import load_config
+from rlv_gnc.core.quaternion import quat_exp
 from rlv_gnc.dynamics.rigid_body_6dof import (
-    make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS, State6DOF
+    IDX_MASS,
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    rigid_body_ode,
 )
-from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_exp
 
 
 def mrp_state_derivative(x_mrp: np.ndarray, u: np.ndarray, t: float,
@@ -40,8 +45,6 @@ def mrp_state_derivative(x_mrp: np.ndarray, u: np.ndarray, t: float,
     u = [thrust_cmd, gimbal_x, gimbal_y, gimbal_z] where thrust_cmd in [0,1] maps to [thrust_min, thrust_max]
     Returns 12-state derivative [v_I(3), a_I(3), sigma_dot(3), omega_dot_B(3)]
     """
-    from rlv_gnc.dynamics.rigid_body_6dof import rigid_body_ode
-    from rlv_gnc.core.quaternion import quat_normalize
 
     # Convert 12-state MRP to 14-state full
     r_I = x_mrp[0:3]

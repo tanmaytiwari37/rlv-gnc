@@ -8,10 +8,10 @@ Three tabs:
 - About: plain-English description of guidance, navigation, control
 """
 from __future__ import annotations
-import sys
+
 import json
+import sys
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import streamlit as st
@@ -21,8 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.viz.landing_view import build_figure, save_html
 from rlv_gnc.viz.adapter import result_to_view_data
+from rlv_gnc.viz.landing_view import build_figure, save_html
 
 # Dispersion definitions matching run_mc.py
 DISPERSIONS = {
@@ -47,8 +47,8 @@ def run_landing_cached(
     thrust_scale: float = 0.0,
     pos_offset: float = 0.0,
     vel_offset: float = 0.0,
-    gnss_outage: Optional[tuple] = None,
-    thrust_drop: Optional[tuple] = None,
+    gnss_outage: tuple | None = None,
+    thrust_drop: tuple | None = None,
 ) -> dict:
     """Run a single landing and return data dict for landing_view."""
     cfg = load_config()
@@ -56,10 +56,8 @@ def run_landing_cached(
 
     vehicle = cfg.vehicle
     env = cfg.environment
-    control_cfg = cfg.control
     sim_cfg = cfg.sim
     guidance_cfg = cfg.guidance
-    sensor_cfg = cfg.sensors
 
     # Solve LCvX reference trajectory (nominal initial conditions)
     from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
@@ -113,9 +111,9 @@ def run_landing_cached(
         init_mass = vehicle.mass_wet + mass_disp
         init_omega = np.radians(omega_disp_deg)
 
-        rho_scale = 1.0 + np.random.normal(0, DISPERSIONS["rho_rel_std"])
-        wind_scale = np.random.normal(0, DISPERSIONS["wind_std"], 3)
-        thrust_scale_val = 1.0 + np.random.normal(0, DISPERSIONS["thrust_rel_std"])
+        _rho_scale = 1.0 + np.random.normal(0, DISPERSIONS["rho_rel_std"])
+        _wind_scale = np.random.normal(0, DISPERSIONS["wind_std"], 3)
+        _thrust_scale_val = 1.0 + np.random.normal(0, DISPERSIONS["thrust_rel_std"])
     else:
         # Custom mode - use provided parameters
         init_alt = sim_cfg.init_altitude + pos_offset
@@ -128,9 +126,9 @@ def run_landing_cached(
         init_mass = vehicle.mass_wet
         init_omega = np.zeros(3)
 
-        rho_scale = 1.0
-        wind_scale = np.array([wind, 0.0, 0.0])  # Simple: wind along East
-        thrust_scale_val = 1.0 + thrust_scale
+        _rho_scale = 1.0
+        _wind_scale = np.array([wind, 0.0, 0.0])  # Simple: wind along East
+        _thrust_scale_val = 1.0 + thrust_scale
 
     from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
     x0 = make_initial_state(init_alt, init_downrange, init_vel,
@@ -159,7 +157,7 @@ def run_landing_cached(
     return data
 
 
-def load_mc_results() -> Optional[list]:
+def load_mc_results() -> list | None:
     """Load latest Monte Carlo results."""
     runs_dir = Path(__file__).parent / "runs"
     mc_files = sorted(runs_dir.glob("mc_mekf_*.jsonl"))
@@ -167,7 +165,7 @@ def load_mc_results() -> Optional[list]:
         return None
     latest = mc_files[-1]
     results = []
-    with open(latest, "r") as f:
+    with open(latest) as f:
         for line in f:
             line = line.strip()
             if line:
@@ -203,7 +201,10 @@ with tab1:
     with col_params:
         if mode == "Monte Carlo Seed":
             seed = st.slider("Seed (0-99)", 0, 99, 0)
-            st.caption("Uses full Monte Carlo dispersions (position, velocity, attitude, mass, wind, thrust, Isp, inertia)")
+            st.caption(
+                "Uses full Monte Carlo dispersions "
+                "(position, velocity, attitude, mass, wind, thrust, Isp, inertia)"
+            )
         else:
             seed = 999  # Custom run marker
             st.markdown("**Custom Parameters**")
@@ -295,19 +296,29 @@ with tab2:
 
             fig = go.Figure()
             if xs_pass:
+                hover_pass = [
+                    f"seed={r['seed']}<br>speed={r.get('speed',0):.2f}"
+                    f"<br>horiz={r.get('horiz_err',0):.2f}<br>tilt={r.get('tilt',0):.2f}"
+                    for r in passed
+                ]
                 fig.add_trace(go.Scatter(
                     x=xs_pass, y=ys_pass, mode="markers",
                     marker=dict(color="green", size=10),
                     name=f"Pass ({len(xs_pass)})",
-                    hovertext=[f"seed={r['seed']}<br>speed={r.get('speed',0):.2f}<br>horiz={r.get('horiz_err',0):.2f}<br>tilt={r.get('tilt',0):.2f}" for r in passed],
+                    hovertext=hover_pass,
                     hoverinfo="text"
                 ))
             if xs_fail:
+                hover_fail = [
+                    f"seed={r['seed']}<br>speed={r.get('speed',0):.2f}"
+                    f"<br>horiz={r.get('horiz_err',0):.2f}<br>tilt={r.get('tilt',0):.2f}"
+                    for r in failed
+                ]
                 fig.add_trace(go.Scatter(
                     x=xs_fail, y=ys_fail, mode="markers",
                     marker=dict(color="red", size=10, symbol="x"),
                     name=f"Fail ({len(xs_fail)})",
-                    hovertext=[f"seed={r['seed']}<br>speed={r.get('speed',0):.2f}<br>horiz={r.get('horiz_err',0):.2f}<br>tilt={r.get('tilt',0):.2f}" for r in failed],
+                    hovertext=hover_fail,
                     hoverinfo="text"
                 ))
 
@@ -338,8 +349,12 @@ with tab2:
             st.dataframe(fail_rows, use_container_width=True)
 
             # Click to load in tab 1
-            st.caption("Click a seed below to load it in the Single Landing tab (not implemented in Streamlit easily)")
-            selected_seed = st.selectbox("Load seed in Single Landing:", [r["seed"] for r in failed] + [r["seed"] for r in passed])
+            st.caption(
+                "Click a seed below to load it in the Single Landing tab "
+                "(not implemented in Streamlit easily)"
+            )
+            seed_options = [r["seed"] for r in failed] + [r["seed"] for r in passed]
+            selected_seed = st.selectbox("Load seed in Single Landing:", seed_options)
             if st.button("Load Selected Seed"):
                 data = run_landing_cached(selected_seed, nav_mode)
                 if "error" not in data:
@@ -350,28 +365,35 @@ with tab2:
 # --- TAB 3: About ---
 with tab3:
     st.subheader("About RLV Landing Lab")
-    st.markdown("""
-**Guidance** — Solves a fuel-optimal 3-DOF trajectory (Lossless Convexification, LCvX) from the current state
-to a terminal gate (10 m altitude, 0.75 m/s descent). The reference is re-solved only at startup; the controller
-tracks this fixed reference in closed loop.
-
-**Navigation** — A 15-state Multiplicative Extended Kalman Filter (MEKF) fuses IMU (500 Hz), GNSS position/velocity
-(5 Hz), and radar altimeter (20 Hz) to estimate position, velocity, attitude, and sensor biases. The filter runs
-at the IMU rate and provides state estimates to the controller at 50 Hz.
-
-**Control** — A cascaded architecture: outer loop (position/velocity PD + integral) generates a tilt command;
-inner loop (attitude rate PD) tracks it with thrust-vector gimbal commands. The throttle is set by a 1-D PD on
-vertical speed error with feed-forward from the reference thrust.
-
-**Pass Criteria** — A landing passes if **all three** are met at touchdown:
-- Vertical + horizontal speed **< 2 m/s**
-- Horizontal position error **< 5 m**
-- Vehicle tilt **< 5°**
-
-**How to run** — From the command line:
-- `uv run python scripts/demo.py --seed 0 --no-open` — interactive HTML viewer
-- `uv run streamlit run app.py` — this Streamlit app
-- `uv run python scripts/run_mc.py --num-runs 100` — Monte Carlo (runs in background)
-""")
+    st.markdown(
+        "**Guidance** — Solves a fuel-optimal 3-DOF trajectory "
+        "(Lossless Convexification, LCvX) from the current state "
+        "to a terminal gate (10 m altitude, 0.75 m/s descent). "
+        "The reference is re-solved only at startup; the controller "
+        "tracks this fixed reference in closed loop.\n\n"
+        "**Navigation** — A 15-state Multiplicative Extended Kalman "
+        "Filter (MEKF) fuses IMU (500 Hz), GNSS position/velocity "
+        "(5 Hz), and radar altimeter (20 Hz) to estimate position, "
+        "velocity, attitude, and sensor biases. The filter runs "
+        "at the IMU rate and provides state estimates to the "
+        "controller at 50 Hz.\n\n"
+        "**Control** — A cascaded architecture: outer loop "
+        "(position/velocity PD + integral) generates a tilt command; "
+        "inner loop (attitude rate PD) tracks it with "
+        "thrust-vector gimbal commands. The throttle is set by a "
+        "1-D PD on vertical speed error with feed-forward from the "
+        "reference thrust.\n\n"
+        "**Pass Criteria** — A landing passes if **all three** "
+        "are met at touchdown:\n"
+        "- Vertical + horizontal speed **< 2 m/s**\n"
+        "- Horizontal position error **< 5 m**\n"
+        "- Vehicle tilt **< 5°**\n\n"
+        "**How to run** — From the command line:\n"
+        "- `uv run python scripts/demo.py --seed 0 --no-open` "
+        "— interactive HTML viewer\n"
+        "- `uv run streamlit run app.py` — this Streamlit app\n"
+        "- `uv run python scripts/run_mc.py --num-runs 100` "
+        "— Monte Carlo (runs in background)"
+    )
 
 st.caption("RLV 6-DOF GNC Simulator | Portfolio-quality, explainable end-to-end")

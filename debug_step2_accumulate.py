@@ -2,9 +2,10 @@
 Debug error accumulation over multiple steps
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 
 cfg = load_config()
 
@@ -66,7 +67,7 @@ state_pert = mekf_pert.initialize(r_pert, v_pert, q_pert, P0=P0_small.copy(), b_
 
 Phi_total = np.eye(15)
 
-print(f"\nStep-by-step error evolution:")
+print("\nStep-by-step error evolution:")
 print(f"{'Step':>4} {'t':>6} {'rel_pos':>10} {'rel_vel':>10} {'rel_att':>10} {'|dx_actual|':>12} {'|dx_pred|':>12}")
 
 for i, (t, a_meas, w_meas) in enumerate(imu_sequence):

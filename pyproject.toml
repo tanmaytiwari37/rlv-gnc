@@ -51,3 +51,22 @@ dev = [
     "ruff>=0.17.6",
     "types-pyyaml>=6.0.12.20261122",
 ]
+
+[tool.ruff]
+line-length = 110
+select = ["E", "F", "I", "B", "UP"]
+target-version = "py312"
+exclude = [
+    "debug*.py",
+    "walkthrough/scratch/*.py",
+    "walkthrough/diagnostics/*.py",
+    "scripts/debug*.py",
+    "scripts/compare_seeds.py",
+    "scripts/diag_strapdown.py",
+    "scripts/plot_results.py",
+    "scripts/run_mc.py",
+    "scripts/reproduce_all.py",
+    "scripts/run_nominal.py",
+    "tests/*.py",
+    "src/rlv_gnc/viz/landing_view.py",
+]

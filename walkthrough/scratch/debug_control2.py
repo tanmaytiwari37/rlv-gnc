@@ -1,18 +1,27 @@
 #!/usr/bin/env python
 """Debug TV-LQR control with SCvX 6-DOF reference - trace first few control steps"""
+import os
+
 import numpy as np
+
+from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
 from rlv_gnc.core.config import load_config
+from rlv_gnc.core.integrator import rk4_step_6dof
+from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
+from rlv_gnc.dynamics.actuators import create_actuators
+from rlv_gnc.dynamics.atmosphere import create_atmosphere
+from rlv_gnc.dynamics.rigid_body_6dof import (
+    IDX_OMEGA,
+    IDX_POS,
+    IDX_QUAT,
+    IDX_VEL,
+    make_initial_state,
+    rigid_body_ode,
+)
 from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 from rlv_gnc.guidance.scvx_6dof import SCvX6DOF, SCvX6DOFConfig
 from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.core.quaternion import quat_between_vectors, quat_to_dcm
-from rlv_gnc.control.tv_lqr import TVLQR, TVLQRConfig
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state, rigid_body_ode, IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA
-from rlv_gnc.core.integrator import rk4_step_6dof
-from rlv_gnc.dynamics.atmosphere import create_atmosphere
-from rlv_gnc.dynamics.actuators import create_actuators
 
-import os
 config_path = os.path.join(os.path.dirname(__file__), "..", "configs", "vehicle.yaml")
 config = load_config(config_path)
 vehicle = config.vehicle
@@ -119,7 +128,7 @@ for ctrl_step in range(10):
 
     # Reference
     ref_point = traj_6dof.interpolate(t)
-    print(f"\nReference:")
+    print("\nReference:")
     print(f"  pos: {ref_point.r_I}")
     print(f"  vel: {ref_point.v_I}")
     print(f"  quat: {ref_point.q_IB}")
@@ -130,7 +139,7 @@ for ctrl_step in range(10):
     # State error
     r_err = state[IDX_POS] - ref_point.r_I
     v_err = state[IDX_VEL] - ref_point.v_I
-    print(f"\nErrors:")
+    print("\nErrors:")
     print(f"  pos_err: {r_err}")
     print(f"  vel_err: {v_err}")
 
@@ -140,7 +149,7 @@ for ctrl_step in range(10):
     idx = min(idx, len(gains) - 1)
     K = gains[idx]
     a_cmd_correction = -K @ x_err
-    print(f"\nOuter loop:")
+    print("\nOuter loop:")
     print(f"  idx: {idx}")
     print(f"  K: {K}")
     print(f"  a_cmd_correction: {a_cmd_correction}")
@@ -176,7 +185,7 @@ for ctrl_step in range(10):
     thrust_accel_des_I = a_des_I_clipped - g_vec
     thrust_accel_mag = np.linalg.norm(thrust_accel_des_I)
     thrust_dir_des_I = thrust_accel_des_I / thrust_accel_mag
-    print(f"\nInner loop:")
+    print("\nInner loop:")
     print(f"  thrust_accel_des_I: {thrust_accel_des_I}")
     print(f"  thrust_dir_des_I: {thrust_dir_des_I}")
 
@@ -238,7 +247,7 @@ for ctrl_step in range(10):
         t += dt_plant
         plant_step += 1
 
-    print(f"\nState after control step:")
+    print("\nState after control step:")
     print(f"  pos: {state[IDX_POS]}")
     print(f"  vel: {state[IDX_VEL]}")
     print(f"  quat: {state[IDX_QUAT]}")

@@ -13,27 +13,22 @@ Windows requires proper `if __name__ == "__main__"` guard.
 Key equations: N/A (smoke test)
 """
 from __future__ import annotations
-import sys
-import os
-import time
+
 import multiprocessing
-from pathlib import Path
+import sys
+import time
 
 # Ensure proper multiprocessing on Windows
 if __name__ == "__main__":
     multiprocessing.freeze_support()
 
 import numpy as np
-
-from _helpers import (
-    print_banner, print_result, print_warn, print_fail_causes, save_plot, LOGS
-)
+from _helpers import print_banner, print_fail_causes, print_result, save_plot
 
 
 def run_single_mc(seed: int, t_final: float = 20.0) -> dict:
     """Run a single Monte Carlo simulation."""
     # Import inside function for Windows multiprocessing
-    from rlv_gnc.core.config import load_config
     from rlv_gnc.simulation.scheduler import run_closed_loop_simulation
 
     np.random.seed(seed)
@@ -184,6 +179,7 @@ def main() -> int:
 
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 

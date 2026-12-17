@@ -5,13 +5,14 @@ and print the 1 Hz table with mode (track/terminal).
 """
 
 import sys
-import numpy as np
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from run_mc import run_single_mc
-from rlv_gnc.simulation.landing_sim import print_1hz_table
+
 
 def main():
     print("=" * 80)
@@ -41,14 +42,12 @@ def main():
     # We need to reproduce the exact same simulation to get the table
     # Let's import and run the full setup from run_mc.py
     from rlv_gnc.core.config import load_config
-    from rlv_gnc.simulation.landing_sim import simulate_landing
-    from rlv_gnc.navigation.sensors import SensorSuite
-    from rlv_gnc.navigation.mekf15 import create_mekf15
-    from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize
-    from rlv_gnc.dynamics.rigid_body_6dof import IDX_POS, IDX_VEL, IDX_QUAT, IDX_OMEGA, IDX_MASS
+    from rlv_gnc.dynamics.rigid_body_6dof import (
+        make_initial_state,
+    )
     from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
     from rlv_gnc.guidance.trajectory import Trajectory
-    from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
+    from rlv_gnc.simulation.landing_sim import simulate_landing
 
     cfg = load_config()
     np.random.seed(95)

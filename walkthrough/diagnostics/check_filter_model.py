@@ -1,11 +1,15 @@
-import sys, dataclasses
+import dataclasses
+import sys
+
 import numpy as np
+
 sys.path.insert(0, "walkthrough")
-from step_11_mekf import generate_sensor_data, compute_metrics
+from step_11_mekf import compute_metrics, generate_sensor_data
+
 from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.mekf15 import create_mekf15
 from rlv_gnc.core.quaternion import quat_mul, quat_normalize
+from rlv_gnc.navigation.mekf15 import create_mekf15
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 P0 = np.diag([10.0]*3 + [1.0]*3 + [np.deg2rad(1.0)**2]*3 + [1e-4]*3 + [1e-6]*3)
 CONJ = np.array([1.0, -1.0, -1.0, -1.0])

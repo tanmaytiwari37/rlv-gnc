@@ -5,11 +5,9 @@ b. Align filter state and truth at same time stamp
 c. Zero-noise test
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
+
+from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.landing_sim import simulate_landing
-from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
 
 cfg = load_config()
 
@@ -18,7 +16,7 @@ result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
 truth_log = result.truth_log
 
 t_truth = truth_log['t']
-print(f"Original truth log:")
+print("Original truth log:")
 print(f"  len: {len(t_truth)}")
 print(f"  t[0]: {t_truth[0]:.6f}")
 print(f"  t[1]: {t_truth[1]:.6f}")
@@ -33,7 +31,7 @@ print(f"  Duplicates: {dupes}")
 # Remove duplicate at t=0.002 (keep first occurrence)
 # Actually, the issue is that truth_log starts at t=0.002, not t=0
 # Let's check what the initial state should be
-print(f"\nInitial state from sim config:")
+print("\nInitial state from sim config:")
 print(f"  init_altitude: {cfg.sim.init_altitude}")
 print(f"  init_downrange: {cfg.sim.init_downrange}")
 print(f"  init_velocity: {cfg.sim.init_velocity}")
@@ -89,7 +87,7 @@ omega_B_unique = truth_log['omega_B'][unique_indices]
 a_I_unique = truth_log['a_I'][unique_indices]
 mass_unique = truth_log['mass'][unique_indices]
 
-print(f"After removing duplicates:")
+print("After removing duplicates:")
 print(f"  len: {len(t_unique)}")
 print(f"  t[0]: {t_unique[0]:.6f}")
 print(f"  t[1]: {t_unique[1]:.6f}")
@@ -109,9 +107,6 @@ print(f"  All close to 0.002: {np.allclose(dt, 0.002)}")
 
 # Actually, the simulation's make_initial_state is called with:
 # sim_cfg.init_altitude, sim_cfg.init_downrange, init_velocity, (0., init_pitch, init_yaw)
-from rlv_gnc.dynamics.rigid_body_6dof import make_initial_state
-from rlv_gnc.guidance.trajectory import Trajectory
-from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 
 # We can't easily get it without re-running, but we know:
 # r0 = [1000.0, 0.0, 300.0] (altitude, downrange)
@@ -123,7 +118,7 @@ from rlv_gnc.guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
 # But for small perturbations, level is close enough
 
 # Actually, let's look at the first truth state
-print(f"\nFirst truth state (t=0.002):")
+print("\nFirst truth state (t=0.002):")
 print(f"  r: {r_I_unique[0]}")
 print(f"  v: {v_I_unique[0]}")
 print(f"  q: {q_unique[0]}")

@@ -4,13 +4,14 @@ Tests for TV-LQR Control Module
 
 import numpy as np
 import pytest
-from rlv_gnc.core.config import VehicleConfig, ControlConfig, SimConfig, load_config
+
 from rlv_gnc.control.tv_lqr import (
     TVLQR,
     TVLQRConfig,
-    solve_riccati_backward,
     compute_tvlqr_gains,
+    solve_riccati_backward,
 )
+from rlv_gnc.core.config import ControlConfig, SimConfig, VehicleConfig
 from rlv_gnc.guidance.trajectory import Trajectory, TrajectoryPoint
 
 
@@ -166,7 +167,7 @@ class TestTrajectory:
 
     def test_compute_gains(self, vehicle_config, control_config, sim_config):
         """Test computing TV-LQR gains for a trajectory (current API)."""
-        from rlv_gnc.control.tv_lqr import TVLQRConfig, compute_tvlqr_gains
+        from rlv_gnc.control.tv_lqr import TVLQRConfig
 
         # Create a simple vertical descent trajectory
         N = 20

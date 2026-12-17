@@ -6,10 +6,11 @@ and bias characteristics. Uses numpy's seeded Generator for reproducibility.
 """
 
 from __future__ import annotations
-import numpy as np
+
 from dataclasses import dataclass
-from typing import Optional, Tuple
-from numpy.random import Generator, PCG64
+
+import numpy as np
+from numpy.random import PCG64, Generator
 
 from ..core.config import SensorConfig
 
@@ -44,7 +45,7 @@ class SensorSuite:
     Uses a seeded numpy Generator for reproducible noise and bias generation.
     """
 
-    def __init__(self, config: SensorConfig, seed: Optional[int] = None):
+    def __init__(self, config: SensorConfig, seed: int | None = None):
         """
         Initialize sensor suite.
 
@@ -72,8 +73,14 @@ class SensorSuite:
 
         # Print dt_imu and sigmas for verification
         print(f"[SensorSuite] dt_imu={self.dt_imu:.6f} (500 Hz plant rate)")
-        print(f"[SensorSuite] accel_noise_std={self.accel_noise_std:.6f}, gyro_noise_std={self.gyro_noise_std:.6f}")
-        print(f"[SensorSuite] accel_bias_rw_std={self.accel_bias_rw_std:.6e}, gyro_bias_rw_std={self.gyro_bias_rw_std:.6e}")
+        print(
+            f"[SensorSuite] accel_noise_std={self.accel_noise_std:.6f}, "
+            f"gyro_noise_std={self.gyro_noise_std:.6f}"
+        )
+        print(
+            f"[SensorSuite] accel_bias_rw_std={self.accel_bias_rw_std:.6e}, "
+            f"gyro_bias_rw_std={self.gyro_bias_rw_std:.6e}"
+        )
 
         # GNSS noise
         self.gnss_pos_noise_std = config.gnss_pos_noise
@@ -91,7 +98,7 @@ class SensorSuite:
         self._next_gnss_t = 0.0
         self._next_radar_t = 0.0
 
-    def reset(self, seed: Optional[int] = None) -> None:
+    def reset(self, seed: int | None = None) -> None:
         """Reset sensor suite with optional new seed."""
         if seed is not None:
             self.rng = Generator(PCG64(seed))
@@ -102,7 +109,7 @@ class SensorSuite:
         self._next_radar_t = 0.0
 
     def step_imu(self, t: float, true_accel_B: np.ndarray, true_omega_B: np.ndarray,
-                 gravity_I: np.ndarray, C_IB: np.ndarray) -> Optional[IMUMeasurement]:
+                 gravity_I: np.ndarray, C_IB: np.ndarray) -> IMUMeasurement | None:
         """
         Generate IMU measurement at time t if measurement is due.
 
@@ -143,7 +150,7 @@ class SensorSuite:
         return IMUMeasurement(t=t, accel=accel_meas, gyro=gyro_meas)
 
     def step_gnss(self, t: float, true_pos_I: np.ndarray,
-                  true_vel_I: np.ndarray) -> Optional[GNSSMeasurement]:
+                  true_vel_I: np.ndarray) -> GNSSMeasurement | None:
         """
         Generate GNSS measurement at time t if measurement is due.
 
@@ -165,7 +172,7 @@ class SensorSuite:
 
         return GNSSMeasurement(t=t, pos=pos_meas, vel=vel_meas)
 
-    def step_radar(self, t: float, true_pos_I: np.ndarray, C_IB: np.ndarray) -> Optional[RadarMeasurement]:
+    def step_radar(self, t: float, true_pos_I: np.ndarray, C_IB: np.ndarray) -> RadarMeasurement | None:
         """
         Generate radar altimeter measurement at time t if measurement is due.
 
@@ -199,7 +206,7 @@ class SensorSuite:
 
         return RadarMeasurement(t=t, altitude=rho_meas)
 
-    def get_biases(self) -> Tuple[np.ndarray, np.ndarray]:
+    def get_biases(self) -> tuple[np.ndarray, np.ndarray]:
         """Get current bias estimates (for truth comparison)."""
         return self._accel_bias.copy(), self._gyro_bias.copy()
 
@@ -209,7 +216,7 @@ class SensorSuite:
         self._gyro_bias = gyro_bias.copy()
 
 
-def create_sensor_suite(config: SensorConfig, seed: Optional[int] = None) -> SensorSuite:
+def create_sensor_suite(config: SensorConfig, seed: int | None = None) -> SensorSuite:
     """Factory function to create sensor suite from config."""
     return SensorSuite(config, seed)
 

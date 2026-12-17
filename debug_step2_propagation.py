@@ -8,11 +8,12 @@ Step 2: Propagation-only test
 - Report relative difference per block and NEES at 10s averaged over 20 seeds
 """
 import numpy as np
-from rlv_gnc.core.config import load_config, SensorConfig
-from rlv_gnc.simulation.landing_sim import simulate_landing
+
+from rlv_gnc.core.config import SensorConfig, load_config
+from rlv_gnc.core.quaternion import quat_mul, quat_normalize, quat_to_dcm
+from rlv_gnc.navigation.mekf15 import create_mekf15
 from rlv_gnc.navigation.sensors import SensorSuite
-from rlv_gnc.navigation.mekf15 import create_mekf15, MEKF15
-from rlv_gnc.core.quaternion import quat_to_dcm, quat_mul, quat_normalize, quat_conj
+from rlv_gnc.simulation.landing_sim import simulate_landing
 
 cfg = load_config()
 result = simulate_landing(cfg, seed=0, truth_log=True, truth_log_hz=500.0)
@@ -242,7 +243,7 @@ for b_idx, name in enumerate(block_names):
 
 print("\n--- NEES at 10s (full 15-state) ---")
 print(f"  Mean: {np.mean(all_nees_at_10s):.2f}")
-print(f"  Expected (15): 15.0")
+print("  Expected (15): 15.0")
 print(f"  Per seed: {all_nees_at_10s}")
 
 print("\n--- NEES at 10s per block ---")
