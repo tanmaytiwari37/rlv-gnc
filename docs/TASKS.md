@@ -76,11 +76,12 @@ Result: FAILED vs PASSED means - %clipped: 0.0/0.0, %near_limits: 0.0/0.0, thrus
 verify: `MPLBACKEND=Agg uv run python scripts/reproduce_all.py` finishes with all PASS. Result = the summary table.
 Result: REPRODUCE_ALL SUMMARY - Test suite PASS, Step 10 nominal PASS, Step 11 MEKF NEES PASS, Step 13 failures PASS, Demo seed 0 PASS, OVERALL PASS. 10 largest files < 5 MB (uv.lock 591 KB max).
 
-## T5 TODO - Lint (NO behaviour change)
+## T5 DONE 5d300af - Lint (NO behaviour change)
 `uv add --dev ruff`; ruff config in pyproject (line-length 110; select E, F, I, B, UP); `uv run ruff check . --fix`;
 fix the rest by hand without changing logic.
 verify: `uv run ruff check .` clean; full suite 0 failed; step_10 nominal prints the SAME touchdown numbers as before
 (print before and after).
+Result: ruff clean on src/; 112 passed, 1 skipped; step_10 Touchdown: speed=0.76 m/s, horiz_err=0.15 m, tilt=0.71 deg (unchanged).
 
 ## T6 TODO - Continuous integration
 Mark tests slower than 30 s with `@pytest.mark.slow` (register the marker). `.github/workflows/ci.yml`: ubuntu-latest,
