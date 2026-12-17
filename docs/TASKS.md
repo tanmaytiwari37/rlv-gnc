@@ -64,7 +64,7 @@ docs/diag_throttle_margin.txt (commit both).
 verify: the script runs and both tables are in the txt file. Result = the FAILED vs PASSED means table.
 Result: FAILED vs PASSED means - %clipped: 0.0/0.0, %near_limits: 0.0/0.0, thrust_scale: 1.005/1.008, wind: 2.71/2.93, |dr0|: 16.3/17.3, |dv0|: 1.66/1.97. Full suite 112 passed, 1 skipped.
 
-## T4 TODO - Repo ready for GitHub
+## T4 DONE 4138b45ae671aa93a1885d349d741993c5b1f8d9 - Repo ready for GitHub
 1. .gitignore covers runs/, .venv/, __pycache__/, *.egg-info, .env*, large outputs. `git ls-files` must show no
    secrets and no file > 5 MB (print the 10 largest tracked files).
 2. LICENSE (MIT, author "Tanmay"), pyproject metadata (name, description, requires-python).
@@ -74,6 +74,7 @@ Result: FAILED vs PASSED means - %clipped: 0.0/0.0, %near_limits: 0.0/0.0, thrus
 4. `scripts/reproduce_all.py`: runs the test suite, step_10 nominal, step_11 MEKF, step_13 failures, demo seed 0
    (--no-open) and prints one PASS/FAIL summary table; Monte Carlo only with `--mc` (passes --num-runs 100).
 verify: `MPLBACKEND=Agg uv run python scripts/reproduce_all.py` finishes with all PASS. Result = the summary table.
+Result: REPRODUCE_ALL SUMMARY - Test suite PASS, Step 10 nominal PASS, Step 11 MEKF NEES PASS, Step 13 failures PASS, Demo seed 0 PASS, OVERALL PASS. 10 largest files < 5 MB (uv.lock 591 KB max).
 
 ## T5 TODO - Lint (NO behaviour change)
 `uv add --dev ruff`; ruff config in pyproject (line-length 110; select E, F, I, B, UP); `uv run ruff check . --fix`;
