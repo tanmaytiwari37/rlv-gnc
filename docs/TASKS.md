@@ -1,0 +1,88 @@
+# Task queue (work top to bottom)
+
+## Rules
+- Take the FIRST task whose status is TODO. Do it, run its "verify" exactly as written, commit, then change its
+  status line to `DONE <commit hash>` and add a 1-3 line "Result:" copied from command output (never from memory).
+- Full test suite must stay 0 failed after every task: `MPLBACKEND=Agg uv run pytest -q 2>&1 | tail -3`.
+- If verify still fails after 2 honest attempts or 45 minutes: set status `BLOCKED`, write the error (copied) under it,
+  commit, and continue with the next TODO task.
+- Never loosen a test or tolerance, never tune gains to pass. Never run `scripts/run_mc.py --num-runs 100`
+  (the user launches Monte Carlo runs).
+- A task marked [REVIEW]: stop and tell the user exactly what to send to Claude chat.
+- Keep chat messages short. Before stopping for any reason: append 3-5 lines to docs/SESSION_HANDOFF.md, commit.
+
+---
+
+## T1 DONE ee6d295bff39642c9d0e685c6df239a5f58ef5cc - Single-run viewer (scripts/demo.py)
+Goal: one command shows one landing as an interactive HTML page in the browser. Add new files; change existing code
+only to EXPOSE data (read-only), never to change behaviour.
+1. `uv add plotly`
+2. Make the run_mc worker (run_single_mc / simulate_landing) return, read-only: reference trajectory (t, r, v, thrust);
+   truth at 10 Hz (t, r, v, q, mass); MEKF estimate at 10 Hz (r, v, q, 1-sigma position); control log at 10 Hz
+   (throttle cmd, thrust kN, gimbal deg, tilt_cmd, tilt_act, mode); touchdown verdict with the failed criteria
+   (speed < 2 m/s, horiz < 5 m, tilt < 5 deg).
+3. `src/rlv_gnc/viz/landing_view.py`: one Plotly figure (make_subplots):
+   - 3D panel: pad (circle radius 5 m), reference path (dashed), true path, MEKF path; rocket drawn as a 20 m line along
+     body x plus a thrust arrow; animation frames at 2 Hz with Play button and time slider.
+   - time panels: altitude; speed; tilt (ref/cmd/actual, 5 deg limit line); throttle + thrust; gimbal;
+     nav position error with 3-sigma band; vertical line at t_f (gate).
+   - title: "Seed N | nav=mekf | PASS" or "Seed N | FAIL: speed 17.1 m/s > 2, tilt 30.7 deg > 5".
+4. `scripts/demo.py`: `--seed N` (default 0), `--nav truth|mekf` (default mekf), `--no-open`.
+   Writes `runs/demo_seed<N>.html` and opens it in the default browser.
+verify: `MPLBACKEND=Agg uv run python scripts/demo.py --seed 0 --no-open` and `--seed 95 --no-open`;
+Result: "Seed 0 | nav=mekf | PASS" + "Saved: ...demo_seed0.html (980.2 KB)"; "Seed 95 | nav=mekf | PASS" + "Saved: ...demo_seed95.html (988.3 KB)". Full suite 112 passed, 1 skipped.
+
+## T2 TODO - "RLV Landing Lab" browser app (Streamlit)
+New files only, except OPTIONAL fixed-value overrides in simulate_landing (default None = current behaviour):
+wind vector, thrust_scale, initial position offset, initial velocity offset.
+1. `uv add streamlit`
+2. `app.py` (repo root), title "RLV Landing Lab", 3 tabs:
+   - "Single landing": sidebar mode A "Monte Carlo seed" (0-99, identical to run_mc) or mode B "Custom" (sliders:
+     wind 0-8 m/s, thrust error -15..+15 %, start offset 0-40 m, nav truth/mekf); failure toggles: GNSS outage 20-35 s,
+     thrust drop 10 % at 15 s. Run button with spinner. PASS/FAIL banner with failed criteria, the T1 figure,
+     "Download HTML" button.
+   - "Monte Carlo": read the newest runs/mc_mekf_*.jsonl; pass rate; scatter of touchdown points (green pass,
+     red fail, hover = seed + metrics); failures table; choosing a seed loads it in tab 1.
+   - "About": 10 plain-English lines: what guidance, navigation and control do, and the pass criteria.
+3. Cache results per input (st.cache_data).
+verify: start `uv run streamlit run app.py --server.headless true` in the background, wait 20 s, fetch
+http://localhost:8501 (HTTP 200), stop it. Add a "Run the demo" section to README.md with both commands.
+
+## T3 TODO - Throttle-margin diagnosis (DIAGNOSIS ONLY, no behaviour change)
+Facts: Monte Carlo v2 = 92/100. Seed 95 (|dr0| only 9.5 m) reaches the gate with a 5.3 m/s velocity error, so it
+diverges BEFORE the gate. Hypothesis: the fuel-optimal LCvx reference sits on the throttle limits (T_min or T_max) for
+long stretches, leaving no throttle margin; with dispersed thrust the controller can only change vertical acceleration
+by tilting. Use run_single_mc (no copies) and the process pool (5 workers).
+1. Seeds 95, 6, 0: 1 Hz table t=0..touchdown: alt, ref thrust kN, T_min, T_max, throttle cmd (0..1), clipped Y/N,
+   a_des vertical, |a_des horizontal|, tilt_ref, tilt_cmd, tilt_act, pos err, vel err, mode.
+2. Failed seeds 1, 6, 48, 55, 66, 93, 95, 96 and passing seeds 0, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13: per seed
+   % of control steps with throttle clipped, % of LCvx nodes with reference thrust within 2 % of T_min or T_max,
+   thrust_scale, wind, |dr0|, |dv0|; then FAILED mean vs PASSED mean per column.
+Save the script as walkthrough/diagnostics/diag_throttle_margin.py and its full output as
+docs/diag_throttle_margin.txt (commit both).
+verify: the script runs and both tables are in the txt file. Result = the FAILED vs PASSED means table.
+
+## T4 TODO - Repo ready for GitHub
+1. .gitignore covers runs/, .venv/, __pycache__/, *.egg-info, .env*, large outputs. `git ls-files` must show no
+   secrets and no file > 5 MB (print the 10 largest tracked files).
+2. LICENSE (MIT, author "Tanmay"), pyproject metadata (name, description, requires-python).
+3. README.md skeleton with these sections (placeholders where results are pending): Overview, Demo, Results,
+   How it works (Guidance / Navigation / Control, 3 lines each), How to run, Project structure, Verification,
+   Known limits & future work.
+4. `scripts/reproduce_all.py`: runs the test suite, step_10 nominal, step_11 MEKF, step_13 failures, demo seed 0
+   (--no-open) and prints one PASS/FAIL summary table; Monte Carlo only with `--mc` (passes --num-runs 100).
+verify: `MPLBACKEND=Agg uv run python scripts/reproduce_all.py` finishes with all PASS. Result = the summary table.
+
+## T5 TODO - Lint (NO behaviour change)
+`uv add --dev ruff`; ruff config in pyproject (line-length 110; select E, F, I, B, UP); `uv run ruff check . --fix`;
+fix the rest by hand without changing logic.
+verify: `uv run ruff check .` clean; full suite 0 failed; step_10 nominal prints the SAME touchdown numbers as before
+(print before and after).
+
+## T6 TODO - Continuous integration
+Mark tests slower than 30 s with `@pytest.mark.slow` (register the marker). `.github/workflows/ci.yml`: ubuntu-latest,
+astral-sh/setup-uv, `uv sync`, `uv run ruff check .`, `MPLBACKEND=Agg uv run pytest -q -m "not slow"`.
+verify: locally `MPLBACKEND=Agg uv run pytest -q -m "not slow"` runs in < 3 min with 0 failed. Result = that line.
+
+## T7 [REVIEW] - Stop here
+Tell the user: "Queue done. Send Claude chat: docs/diag_throttle_margin.txt (T3), and the Result lines of T1-T6."

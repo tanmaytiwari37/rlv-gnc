@@ -46,6 +46,12 @@ class SimulationResult:
     nav_log: Optional[Dict[str, Any]] = None
     # MEKF position error at touchdown (m) - norm of r_true - r_est at final time
     nav_pos_err: float = 0.0
+    # Reference trajectory log at 10 Hz: t, r_I, v_I, q_IB, thrust, gimbal, mass
+    ref_log: Optional[Dict[str, Any]] = None
+    # Control log at 10 Hz: t, throttle_cmd, thrust_kN, gimbal_deg, tilt_cmd, tilt_act, mode
+    control_log: Optional[Dict[str, Any]] = None
+    # Touchdown verdict with failed criteria
+    verdict: Optional[Dict[str, Any]] = None
 
 
 def simulate_landing(
@@ -216,6 +222,26 @@ def simulate_landing(
     t = 0.0
     t_cmd = dt_c
     t_log = 0.0
+
+    # Reference trajectory log at 10 Hz (sample from 50 Hz dense trajectory)
+    ref_log_t = []
+    ref_log_r = []
+    ref_log_v = []
+    ref_log_q = []
+    ref_log_thrust = []
+    ref_log_gimbal = []
+    ref_log_mass = []
+    next_ref_log_t = 0.1  # Start at 0.1s (10 Hz)
+
+    # Control log at 10 Hz (sample every 5th control step)
+    ctrl_log_t = []
+    ctrl_log_throttle = []
+    ctrl_log_thrust_kN = []
+    ctrl_log_gimbal_deg = []
+    ctrl_log_tilt_cmd = []
+    ctrl_log_tilt_act = []
+    ctrl_log_mode = []
+    ctrl_step_count = 0
 
     # Proper normalized thrust command
     th_cmd = (th_mag_0 - vehicle.thrust_min) / (vehicle.thrust_max - vehicle.thrust_min)
@@ -436,6 +462,51 @@ def simulate_landing(
                 nav_log_b_a_est.append(mekf_state.b_a.copy())
                 nav_log_b_g_est.append(mekf_state.b_g.copy())
                 nav_log_P_diag.append(np.diag(mekf_state.P).copy())
+
+            # Reference trajectory logging at 10 Hz (sample from 50 Hz)
+            if t >= next_ref_log_t - dt_c/2:
+                rp = ref.interpolate(t)
+                ref_log_t.append(t)
+                ref_log_r.append(rp.r_I.copy())
+                ref_log_v.append(rp.v_I.copy())
+                ref_log_q.append(rp.q_IB.copy())
+                ref_log_thrust.append(rp.thrust)
+                ref_log_gimbal.append(rp.gimbal.copy())
+                ref_log_mass.append(rp.mass)
+                next_ref_log_t += 0.1
+
+            # Control logging at 10 Hz (every 5th control step)
+            ctrl_step_count += 1
+            if ctrl_step_count % 5 == 0:
+                # Determine mode
+                mode = "MEKF" if nav == "mekf" else "TRUTH"
+                if hasattr(ctrl, 'terminal_phase') and ctrl.terminal_phase:
+                    mode += "-TERMINAL"
+                elif t >= ref.t_f:
+                    mode += "-POST-GATE"
+
+                # tilt_cmd and tilt_act
+                q_curr = x[IDX_QUAT]
+                q_ref_now = rp.q_IB
+                if ctrl.last_q_des is not None:
+                    C_cmd = quat_to_dcm(ctrl.last_q_des)
+                    d_cmd = C_cmd[:, 0]
+                    tilt_cmd_val = np.degrees(np.arccos(np.clip(d_cmd[0], -1, 1)))
+                else:
+                    C_ref = quat_to_dcm(q_ref_now)
+                    d_ref = C_ref[:, 0]
+                    tilt_cmd_val = np.degrees(np.arccos(np.clip(d_ref[0], -1, 1)))
+                C_act = quat_to_dcm(q_curr)
+                d_act = C_act[:, 0]
+                tilt_act_val = np.degrees(np.arccos(np.clip(d_act[0], -1, 1)))
+
+                ctrl_log_t.append(t)
+                ctrl_log_throttle.append(th_cmd)
+                ctrl_log_thrust_kN.append(th_act / 1000.0)
+                ctrl_log_gimbal_deg.append(np.degrees(gim_cmd).copy())
+                ctrl_log_tilt_cmd.append(tilt_cmd_val)
+                ctrl_log_tilt_act.append(tilt_act_val)
+                ctrl_log_mode.append(mode)
 
             # Detailed logging at control rate for diagnostic window
             if log_detail and 8.5 <= t <= 10.5:
@@ -688,6 +759,52 @@ def simulate_landing(
             'P_diag': np.array(nav_log_P_diag),
         }
 
+    # Reference trajectory log at 10 Hz
+    ref_log_dict = None
+    if ref_log_t:
+        ref_log_dict = {
+            't': np.array(ref_log_t),
+            'r_I': np.array(ref_log_r),
+            'v_I': np.array(ref_log_v),
+            'q': np.array(ref_log_q),
+            'thrust': np.array(ref_log_thrust),
+            'gimbal': np.array(ref_log_gimbal),
+            'mass': np.array(ref_log_mass),
+        }
+
+    # Control log at 10 Hz
+    control_log_dict = None
+    if ctrl_log_t:
+        control_log_dict = {
+            't': np.array(ctrl_log_t),
+            'throttle_cmd': np.array(ctrl_log_throttle),
+            'thrust_kN': np.array(ctrl_log_thrust_kN),
+            'gimbal_deg': np.array(ctrl_log_gimbal_deg),
+            'tilt_cmd': np.array(ctrl_log_tilt_cmd),
+            'tilt_act': np.array(ctrl_log_tilt_act),
+            'mode': np.array(ctrl_log_mode),
+        }
+
+    # Touchdown verdict with failed criteria
+    failed_criteria = []
+    if speed >= 2.0:
+        failed_criteria.append(f"speed {speed:.1f} m/s > 2")
+    if horiz_err >= 5.0:
+        failed_criteria.append(f"horiz {horiz_err:.1f} m > 5")
+    if tilt_final >= 5.0:
+        failed_criteria.append(f"tilt {tilt_final:.1f} deg > 5")
+
+    verdict_dict = {
+        'passed': passed,
+        'seed': seed if seed is not None else -1,
+        'nav': nav,
+        'speed': float(speed),
+        'horiz_err': float(horiz_err),
+        'tilt': float(tilt_final),
+        'failed_criteria': failed_criteria,
+        'contact_time': float(t),
+    }
+
     return SimulationResult(
         contact_time=t,
         v_vert=v_vert,
@@ -703,7 +820,10 @@ def simulate_landing(
         detailed_log=detailed_log if log_detail else None,
         truth_log=truth_log_dict,
         nav_log=nav_log_dict,
-        nav_pos_err=nav_pos_err
+        nav_pos_err=nav_pos_err,
+        ref_log=ref_log_dict,
+        control_log=control_log_dict,
+        verdict=verdict_dict
     )
 
 
