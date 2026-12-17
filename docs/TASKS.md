@@ -32,7 +32,7 @@ only to EXPOSE data (read-only), never to change behaviour.
 verify: `MPLBACKEND=Agg uv run python scripts/demo.py --seed 0 --no-open` and `--seed 95 --no-open`;
 Result: "Seed 0 | nav=mekf | PASS" + "Saved: ...demo_seed0.html (980.2 KB)"; "Seed 95 | nav=mekf | PASS" + "Saved: ...demo_seed95.html (988.3 KB)". Full suite 112 passed, 1 skipped.
 
-## T2 TODO - "RLV Landing Lab" browser app (Streamlit)
+## T2 DONE <commit-hash> - "RLV Landing Lab" browser app (Streamlit)
 New files only, except OPTIONAL fixed-value overrides in simulate_landing (default None = current behaviour):
 wind vector, thrust_scale, initial position offset, initial velocity offset.
 1. `uv add streamlit`
@@ -47,6 +47,7 @@ wind vector, thrust_scale, initial position offset, initial velocity offset.
 3. Cache results per input (st.cache_data).
 verify: start `uv run streamlit run app.py --server.headless true` in the background, wait 20 s, fetch
 http://localhost:8501 (HTTP 200), stop it. Add a "Run the demo" section to README.md with both commands.
+Result: HTTP 200 from localhost:8501; README.md has "Run the demo" section with `uv run python scripts/demo.py --seed 0 --no-open` and `uv run streamlit run app.py`.
 
 ## T3 TODO - Throttle-margin diagnosis (DIAGNOSIS ONLY, no behaviour change)
 Facts: Monte Carlo v2 = 92/100. Seed 95 (|dr0| only 9.5 m) reaches the gate with a 5.3 m/s velocity error, so it
