@@ -541,3 +541,8 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 - step_10 nominal: **PASS** (speed=0.76, horiz_err=0.15, tilt=0.71)
 - demo.py seed 0/95: both PASS, HTML generated
 - All source files ruff-clean
+
+### T6: Continuous Integration
+- Slow tests marked with @pytest.mark.slow: test_mekf_3seed_nees (44.98s), test_tilt_ref_zero_after_tf (31.26s)
+- .github/workflows/ci.yml created with ruff + fast tests (excludes slow)
+- Local fast test run: 110 passed, 1 skipped, 2 deselected in 88.69s (0:01:28)
