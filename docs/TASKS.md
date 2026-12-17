@@ -49,7 +49,7 @@ verify: start `uv run streamlit run app.py --server.headless true` in the backgr
 http://localhost:8501 (HTTP 200), stop it. Add a "Run the demo" section to README.md with both commands.
 Result: HTTP 200 from localhost:8501; README.md has "Run the demo" section with `uv run python scripts/demo.py --seed 0 --no-open` and `uv run streamlit run app.py`.
 
-## T3 TODO - Throttle-margin diagnosis (DIAGNOSIS ONLY, no behaviour change)
+## T3 DONE 4ad6141d2137bea23ee1f7a3704faa9dcc0d4855 - Throttle-margin diagnosis (DIAGNOSIS ONLY, no behaviour change)
 Facts: Monte Carlo v2 = 92/100. Seed 95 (|dr0| only 9.5 m) reaches the gate with a 5.3 m/s velocity error, so it
 diverges BEFORE the gate. Hypothesis: the fuel-optimal LCvx reference sits on the throttle limits (T_min or T_max) for
 long stretches, leaving no throttle margin; with dispersed thrust the controller can only change vertical acceleration
@@ -62,6 +62,7 @@ by tilting. Use run_single_mc (no copies) and the process pool (5 workers).
 Save the script as walkthrough/diagnostics/diag_throttle_margin.py and its full output as
 docs/diag_throttle_margin.txt (commit both).
 verify: the script runs and both tables are in the txt file. Result = the FAILED vs PASSED means table.
+Result: FAILED vs PASSED means - %clipped: 0.0/0.0, %near_limits: 0.0/0.0, thrust_scale: 1.005/1.008, wind: 2.71/2.93, |dr0|: 16.3/17.3, |dv0|: 1.66/1.97. Full suite 112 passed, 1 skipped.
 
 ## T4 TODO - Repo ready for GitHub
 1. .gitignore covers runs/, .venv/, __pycache__/, *.egg-info, .env*, large outputs. `git ls-files` must show no
