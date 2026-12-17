@@ -91,3 +91,27 @@ Result: 110 passed, 1 skipped, 2 deselected in 88.69s (0:01:28). slow markers: t
 
 ## T7 [REVIEW] - Stop here
 Tell the user: "Queue done. Send Claude chat: docs/diag_throttle_margin.txt (T3), and the Result lines of T1-T6."
+
+## T8 DONE 89f9a63 - Demo must reproduce the Monte Carlo EXACTLY
+Bug: demo.py --seed 95 says PASS, but run_mc.py seed 95 FAILS (speed 17.07 m/s, horiz 34.40 m, tilt 30.70 deg).
+The demo does not run the same code path (same pattern as bugs #10 and #20).
+1. demo.py and app.py "Monte Carlo seed" mode must call run_single_mc(seed) from scripts/run_mc.py (import it,
+   no copies), with the same dispersions, sensor noise and nav mode. The view data is built from THAT result.
+2. Regression test: for seeds 1 and 95, the demo path and run_single_mc give identical touchdown speed / horiz / tilt
+   (mark slow if > 30 s).
+verify: demo.py --seed 95 --no-open title shows FAIL with speed 17.07; seeds 0-4 match runs/mc_mekf_100.jsonl to
+2 decimals (print both). Result = seed 95 title + the 5-row comparison.
+Result: Title: "Seed 95 | nav=mekf | FAIL: speed 17.1 m/s > 2, horiz 34.4 m > 5, tilt 30.7 deg > 5". Seeds 0-4 comparison:
+Seed 0: MC speed=0.85, demo=0.85; horiz=1.18, demo=1.18; tilt=0.88, demo=0.88
+Seed 1: MC speed=2.06, demo=2.06; horiz=4.91, demo=4.91; tilt=3.95, demo=3.95
+Seed 2: MC speed=0.98, demo=0.98; horiz=2.36, demo=2.35; tilt=1.16, demo=1.15
+Seed 3: MC speed=1.42, demo=1.42; horiz=1.43, demo=1.43; tilt=2.00, demo=2.00
+Seed 4: MC speed=0.76, demo=0.76; horiz=1.95, demo=1.95; tilt=1.07, demo=1.07
+Full suite 112 passed, 1 skipped.
+
+## T9 TODO - Lint the whole repo (CI runs `ruff check .`)
+`uv run ruff check .` must be clean for tests/, scripts/, walkthrough/, app.py too. No logic changes.
+verify: `uv run ruff check .` clean; full suite 0 failed. Result = the ruff line.
+
+## T10 [REVIEW] - Stop here
+Tell the user: "Send Claude chat: the T8 Result and docs/diag_throttle_margin.txt."
