@@ -37,10 +37,10 @@ def test_landing_sim_nominal():
     assert result.tilt < 5.0, f"Tilt {result.tilt:.2f} deg >= 5.0 deg"
 
     # Check matches step 10 values within tolerance
-    # With omega_outer=0.1: speed=0.99, horiz_err=0.81, tilt=0.70
-    expected_speed = 0.99
-    expected_horiz_err = 0.81
-    expected_tilt = 0.70
+    # With omega_outer=0.1, omega_v=1.0: speed=0.76, horiz_err=0.15, tilt=0.71
+    expected_speed = 0.76
+    expected_horiz_err = 0.15
+    expected_tilt = 0.71
     tolerance = 0.05
 
     assert abs(speed - expected_speed) <= tolerance, \
@@ -136,11 +136,14 @@ def test_landing_sim_gnss_outage():
 
 
 def test_landing_sim_thrust_drop():
-    """Test thrust drop failure case (15s, 0.90x): plant thrust drops 10%, unknown to controller/filter.
+    """Test thrust drop case (15s, 0.90x): plant thrust drops 10%, unknown to controller/filter.
+
+    With FIX B (vertical channel bandwidth), the vertical loop now has enough authority
+    to compensate for the 10% thrust loss. The case should now PASS.
 
     With seed=0, nav=mekf:
-    - Should FAIL landing (speed >> 2 m/s)
-    - The controller doesn't know about thrust loss so it commands based on wrong thrust model
+    - Should PASS landing (speed < 2 m/s)
+    - Vertical integrator compensates for thrust loss
     - Nav errors should be similar to nominal (since sensors/estimator still work)
     """
     cfg = load_config("configs/vehicle.yaml")
@@ -148,12 +151,14 @@ def test_landing_sim_thrust_drop():
     # Run with thrust drop to 90% starting at 15s
     result = simulate_landing(cfg, seed=0, nav="mekf", thrust_drop=(15.0, 0.90))
 
-    # This should FAIL - thrust loss is not compensated
-    assert not result.passed, f"Thrust drop case unexpectedly passed: speed={np.sqrt(result.v_vert**2 + result.v_horiz**2):.2f}"
+    # This should now PASS - vertical channel compensates for thrust loss
+    assert result.passed, f"Thrust drop case failed: speed={np.sqrt(result.v_vert**2 + result.v_horiz**2):.2f}"
 
-    # Speed should be very high (> 5 m/s)
+    # Speed should be within limits (< 2 m/s)
     speed = np.sqrt(result.v_vert**2 + result.v_horiz**2)
-    assert speed > 5.0, f"Expected high speed due to uncompensated thrust loss, got {speed:.2f} m/s"
+    assert speed < 2.0, f"Expected speed < 2 m/s, got {speed:.2f} m/s"
+    assert result.horiz_err < 5.0, f"Expected horiz_err < 5 m, got {result.horiz_err:.2f} m"
+    assert result.tilt < 5.0, f"Expected tilt < 5 deg, got {result.tilt:.2f} deg"
 
     # Nav errors should be similar to nominal (estimator still works correctly)
     assert result.nav_log is not None, "nav_log should be available for nav=mekf"

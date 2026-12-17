@@ -52,9 +52,14 @@ logger = logging.getLogger(__name__)
 @dataclass
 class CascadeConfig:
     """Configuration for Cascaded PID controller."""
-    # Outer loop: triple pole at omega_outer
+    # Outer loop horizontal: triple pole at omega_outer (for horizontal axes y, z)
     # Kp = 3*ω_outer^2, Kv = 3*ω_outer, Ki = ω_outer^3
-    omega_outer: float = 0.2    # rad/s (must be <= omega_inner / 3)
+    omega_outer: float = 0.1    # rad/s (must be <= omega_inner / 3)
+
+    # Outer loop vertical: triple pole at omega_v (for vertical axis x = Up)
+    # Vertical acts through throttle directly, can be faster than horizontal
+    # Kp_v = 3*ω_v^2, Kd_v = 3*ω_v, Ki_v = ω_v^3
+    omega_v: float = 1.0        # rad/s (from stability analysis, max 1/(10*tau_throttle))
 
     # Inner loop: bandwidth-based gains (computed per-call from current mass/inertia)
     omega_inner: float = 0.7    # rad/s target inner-loop bandwidth
@@ -127,21 +132,37 @@ class CascadeController:
         self.omega_inner = config.omega_inner
         self.zeta_inner = config.zeta_inner
 
-        # Outer loop gains from triple pole at omega_outer
+        # Outer loop HORIZONTAL gains (y, z axes) from triple pole at omega_outer
         self.omega_outer = config.omega_outer
-        self.Kp_outer = 3.0 * self.omega_outer ** 2
-        self.Kv_outer = 3.0 * self.omega_outer
-        self.Ki_outer = self.omega_outer ** 3
+        self.Kp_horiz = 3.0 * self.omega_outer ** 2
+        self.Kv_horiz = 3.0 * self.omega_outer
+        self.Ki_horiz = self.omega_outer ** 3
 
-        # Bandwidth separation check: use config omega_inner (the real loop bandwidth)
+        # Outer loop VERTICAL gains (x = Up axis) from triple pole at omega_v
+        # Vertical acts through throttle directly, can be faster
+        self.omega_v = config.omega_v
+        self.Kp_vert = 3.0 * self.omega_v ** 2
+        self.Kd_vert = 3.0 * self.omega_v
+        self.Ki_vert = self.omega_v ** 3
+
+        # Bandwidth separation check: horizontal must satisfy omega_outer <= omega_inner / 3
         if self.omega_outer > self.omega_inner / 3.0:
             raise ValueError(
                 f"Cascade bandwidth separation violated: "
                 f"omega_outer={self.omega_outer:.3f} > omega_inner/3={self.omega_inner/3:.3f}"
             )
+        # Vertical constraint: omega_v <= 1/(10*tau_throttle)
+        tau_throttle = 0.1  # from actuators.py
+        if self.omega_v > 1.0 / (10.0 * tau_throttle):
+            raise ValueError(
+                f"Vertical bandwidth constraint violated: "
+                f"omega_v={self.omega_v:.3f} > 1/(10*tau_throttle)={1.0/(10.0*tau_throttle):.3f}"
+            )
 
-        print(f"  Outer loop: omega_outer={self.omega_outer:.3f} rad/s")
-        print(f"  Derived gains (triple pole): Kp={self.Kp_outer:.4f} s^-2, Kv={self.Kv_outer:.4f} s^-1, Ki={self.Ki_outer:.6f} s^-3")
+        print(f"  Outer loop horizontal: omega_outer={self.omega_outer:.3f} rad/s")
+        print(f"  Derived gains (triple pole): Kp={self.Kp_horiz:.4f} s^-2, Kv={self.Kv_horiz:.4f} s^-1, Ki={self.Ki_horiz:.6f} s^-3")
+        print(f"  Outer loop vertical: omega_v={self.omega_v:.3f} rad/s")
+        print(f"  Derived gains (triple pole): Kp_v={self.Kp_vert:.4f} s^-2, Kd_v={self.Kd_vert:.4f} s^-1, Ki_v={self.Ki_vert:.6f} s^-3")
         print(f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, zeta_inner={self.zeta_inner:.3f}")
         print(f"  Separation ratio: {self.omega_inner / self.omega_outer:.1f}x (need >= 3)")
 
@@ -166,14 +187,17 @@ class CascadeController:
         # Last computed q_des for logging
         self.last_q_des: Optional[np.ndarray] = None
 
-        # Integral state (3 axes, position error integral)
+        # Integral state (3 axes, position/velocity error integral)
+        # [0] = vertical (velocity integral in terminal, position integral in normal)
+        # [1:3] = horizontal (position integral)
         self.integral_pos_err = np.zeros(3)
 
         # Terminal mode flag for integrator reset
         self.terminal_mode_prev = False
 
-        # Anti-windup clamp for integral term contribution (m/s^2 per axis)
-        self.integral_clamp = 1.0
+        # Anti-windup clamps for integral term contribution (m/s^2 per axis)
+        self.integral_clamp_vert = 3.0   # Vertical: rejects up to ~20% thrust loss
+        self.integral_clamp_horiz = 1.0  # Horizontal: unchanged
 
     def set_reference_trajectory(self, trajectory: Trajectory):
         """Set reference trajectory for control computation."""
@@ -238,9 +262,9 @@ class CascadeController:
             # Compute desired accel WITH current integral to check for saturation
             thrust_accel_vert_cur = 9.81 + self.k_v * v_err_vert + self.k_iv * self.integral_pos_err[0]
             thrust_accel_vert_cur = max(thrust_accel_vert_cur, 0.0)
-            a_corr_lat_cur = (-self.Kp_outer * r_err_lat
-                              - self.Kv_outer * v_err_lat
-                              - self.Ki_outer * self.integral_pos_err[1:3])
+            a_corr_lat_cur = (-self.Kp_horiz * r_err_lat
+                              - self.Kv_horiz * v_err_lat
+                              - self.Ki_horiz * self.integral_pos_err[1:3])
             thrust_accel_des_I_cur = np.array([thrust_accel_vert_cur, a_corr_lat_cur[0], a_corr_lat_cur[1]])
 
             accel_mag_cur = np.linalg.norm(thrust_accel_des_I_cur)
@@ -258,19 +282,25 @@ class CascadeController:
             tilt_cur = np.arccos(cos_tilt_cur)
             tilt_clamped = tilt_cur > self.max_tilt_rad
 
+            # Thrust command saturation detection for conditional integration (vertical)
+            # Thrust command in [0, 1] - check if it would saturate
+            thrust_cmd_pre = (thrust_accel_vert_cur * mass_curr - self.vehicle.thrust_min) / (self.vehicle.thrust_max - self.vehicle.thrust_min)
+            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (thrust_cmd_pre >= 1.0 - 1e-6)
+
             # --- Horizontal: outer-loop PID (position + velocity + integral) ---
             # Anti-windup: don't integrate if thrust clipped OR q_des tilt clamp active
             if not (thrust_clipped or tilt_clamped):
                 self.integral_pos_err[1:3] += r_err_lat * self.dt
 
-            # Lateral acceleration correction from PID
-            a_corr_lat = (-self.Kp_outer * r_err_lat
-                          - self.Kv_outer * v_err_lat
-                          - self.Ki_outer * self.integral_pos_err[1:3])
+            # Lateral acceleration correction from PID (horizontal gains)
+            a_corr_lat = (-self.Kp_horiz * r_err_lat
+                          - self.Kv_horiz * v_err_lat
+                          - self.Ki_horiz * self.integral_pos_err[1:3])
 
-            # --- Vertical: PI on velocity error ---
+            # --- Vertical: PI on velocity error (unchanged terminal gains) ---
             # Anti-windup: don't integrate vertical if thrust clipped OR q_des tilt clamp active
-            if not (thrust_clipped or tilt_clamped):
+            # Conditional integration: freeze vertical integrator while throttle command saturated at 0 or 1
+            if not (thrust_clipped or tilt_clamped or thrust_saturated):
                 self.integral_pos_err[0] += v_err_vert * self.dt
             thrust_accel_vert = 9.81 + self.k_v * v_err_vert + self.k_iv * self.integral_pos_err[0]
             thrust_accel_vert = max(thrust_accel_vert, 0.0)
@@ -286,11 +316,16 @@ class CascadeController:
             elif accel_mag < min_accel:
                 thrust_accel_des_I = thrust_accel_des_I * (min_accel / (accel_mag + 1e-12))
 
-            # Clamp integral term contribution per axis: |Ki * ∫e_r| <= 1.0 m/s^2
-            integral_contribution = self.Ki_outer * self.integral_pos_err
-            for i in range(3):
-                if abs(integral_contribution[i]) > self.integral_clamp:
-                    self.integral_pos_err[i] = np.sign(integral_contribution[i]) * self.integral_clamp / self.Ki_outer
+            # Clamp integral term contribution per axis
+            # Vertical: |Ki_v * ∫e| <= 3.0 m/s^2
+            # Horizontal: |Ki_h * ∫e| <= 1.0 m/s^2
+            vert_contrib = self.Ki_vert * self.integral_pos_err[0]
+            if abs(vert_contrib) > self.integral_clamp_vert:
+                self.integral_pos_err[0] = np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+            for i in range(1, 3):
+                horiz_contrib = self.Ki_horiz * self.integral_pos_err[i]
+                if abs(horiz_contrib) > self.integral_clamp_horiz:
+                    self.integral_pos_err[i] = np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
 
             # Desired attitude: align body x-axis with thrust direction
             thrust_dir_des_I = thrust_accel_des_I / (np.linalg.norm(thrust_accel_des_I) + 1e-12)
@@ -352,7 +387,12 @@ class CascadeController:
             # Anti-windup detection: check if thrust will be clipped or q_des tilt clamp active
             # We'll compute preliminary desired accel to detect saturation
             # First, compute correction without integral to check thrust saturation
-            a_corr_no_int = -self.Kp_outer * r_err - self.Kv_outer * v_err
+            # Use separate gains for vertical (x=0) and horizontal (y=1, z=2)
+            a_corr_no_int = np.array([
+                -self.Kp_vert * r_err[0] - self.Kd_vert * v_err[0],  # vertical
+                -self.Kp_horiz * r_err[1] - self.Kv_horiz * v_err[1],  # horizontal y
+                -self.Kp_horiz * r_err[2] - self.Kv_horiz * v_err[2],  # horizontal z
+            ])
 
             # Transform to reference body frame for thrust magnitude check
             C_BI_ref = ref_point.C_IB().T  # Inertial to body
@@ -379,20 +419,36 @@ class CascadeController:
             tilt_pre = np.arccos(cos_tilt_pre)
             tilt_clamped = tilt_pre > self.max_tilt_rad
 
+            # Thrust command saturation detection for conditional integration (vertical)
+            # Compute preliminary vertical thrust command
+            thrust_accel_vert_pre = thrust_accel_ref_I[0] + (C_IB_ref @ a_corr_no_int)[0]
+            thrust_cmd_pre = (thrust_accel_vert_pre * mass_curr - self.vehicle.thrust_min) / (self.vehicle.thrust_max - self.vehicle.thrust_min)
+            thrust_saturated = (thrust_cmd_pre <= 0.0 + 1e-6) or (thrust_cmd_pre >= 1.0 - 1e-6)
+
             # Anti-windup: don't integrate if thrust clipped OR q_des tilt clamp active
+            # Conditional integration: freeze vertical integrator while throttle command saturated at 0 or 1
+            if not (thrust_clipped or tilt_clamped or thrust_saturated):
+                self.integral_pos_err[0] += r_err[0] * self.dt  # vertical position integral
             if not (thrust_clipped or tilt_clamped):
-                self.integral_pos_err += r_err * self.dt
+                self.integral_pos_err[1:3] += r_err[1:3] * self.dt  # horizontal position integral
 
-            # Clamp integral term contribution per axis: |Ki * ∫e_r| <= 1.0 m/s^2
-            integral_contribution = self.Ki_outer * self.integral_pos_err
-            for i in range(3):
-                if abs(integral_contribution[i]) > self.integral_clamp:
-                    self.integral_pos_err[i] = np.sign(integral_contribution[i]) * self.integral_clamp / self.Ki_outer
+            # Clamp integral term contribution per axis
+            # Vertical: |Ki_v * ∫e| <= 3.0 m/s^2
+            # Horizontal: |Ki_h * ∫e| <= 1.0 m/s^2
+            vert_contrib = self.Ki_vert * self.integral_pos_err[0]
+            if abs(vert_contrib) > self.integral_clamp_vert:
+                self.integral_pos_err[0] = np.sign(vert_contrib) * self.integral_clamp_vert / self.Ki_vert
+            for i in range(1, 3):
+                horiz_contrib = self.Ki_horiz * self.integral_pos_err[i]
+                if abs(horiz_contrib) > self.integral_clamp_horiz:
+                    self.integral_pos_err[i] = np.sign(horiz_contrib) * self.integral_clamp_horiz / self.Ki_horiz
 
-            # Full PID correction with integral
-            a_cmd_correction = (-self.Kp_outer * r_err
-                                - self.Kv_outer * v_err
-                                - self.Ki_outer * self.integral_pos_err)
+            # Full PID correction with integral (separate gains for vertical/horizontal)
+            a_cmd_correction = np.array([
+                -self.Kp_vert * r_err[0] - self.Kd_vert * v_err[0] - self.Ki_vert * self.integral_pos_err[0],
+                -self.Kp_horiz * r_err[1] - self.Kv_horiz * v_err[1] - self.Ki_horiz * self.integral_pos_err[1],
+                -self.Kp_horiz * r_err[2] - self.Kv_horiz * v_err[2] - self.Ki_horiz * self.integral_pos_err[2],
+            ])
 
             # Transform correction to reference body frame for anti-windup
             a_cmd_B_ref = C_BI_ref @ a_cmd_correction

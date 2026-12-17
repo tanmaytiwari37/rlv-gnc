@@ -122,13 +122,16 @@ def test_thrust_correction_uses_actual_mass():
     Test that acceleration correction converts to force using actual mass.
 
     Setup: Position error of 10m up, ref mass = 20,000 kg, actual mass = 18,000 kg.
-    Kp_outer = 0.04, so a_corr = -0.04 * 10 = -0.4 m/s^2 (downward correction).
-    Desired thrust = actual_mass * (g + a_corr) = 18000 * (9.81 - 0.4) = 169,380 N
-    NOT ref_mass * (g + a_corr) = 20000 * 9.41 = 188,200 N.
+    With omega_outer=0.2 and omega_v=0.2 (to match old single-gain behavior):
+    Kp_vert = 3 * 0.2^2 = 0.12
+    pos_err = 10m -> a_corr = -0.12 * 10 = -1.2 m/s^2
+    Desired thrust = actual_mass * (g + a_corr) = 18000 * (9.81 - 1.2) = 154,980 N
+    NOT ref_mass * (g + a_corr) = 20000 * 8.61 = 172,200 N.
     """
     cfg = make_config()
     cascade_cfg = CascadeConfig(
         omega_outer=0.2,
+        omega_v=0.2,  # Match omega_outer for this test (old single-gain behavior)
         omega_inner=0.7, zeta_inner=0.8,
         control_rate=50.0,
     )

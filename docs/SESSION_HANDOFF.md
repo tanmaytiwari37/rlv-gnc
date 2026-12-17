@@ -370,3 +370,86 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 1. Investigate remaining failed seeds (95, 93, 66, 55, 1) — large horizontal errors at gate, not tilt explosion
 2. Consider adding terminal guidance correction (e.g., feed-forward + correction) for large dispersions
 3. Continue with Step 12 (SCvX 6-DOF guidance)
+
+---
+## 12. Session 8 Summary (FIX A: Post-Gate Feed-Forward + FIX B: Vertical Channel Bandwidth)
+
+**Date:** 2026-12-17
+
+### 1. FIX A: Post-Gate Feed-Forward Fix
+**Problem:** After LCvX final time `t_f`, the trajectory `interpolate()` was extrapolating the final thrust direction instead of holding pure hover (zero tilt).
+
+**Fix in `src/rlv_gnc/guidance/trajectory.py`:**
+- Added `t_f` parameter to `Trajectory` class (LCvX final time)
+- Modified `interpolate(t)`: for `t >= t_f`, returns gate state with pure hover — `r_I=[10,0,0]`, `v_I=[-0.75,0,0]`, `q_IB=[1,0,0,0]` (upright), `thrust = mass * 9.81` (cancels gravity), `gimbal=0`, `omega=0`
+
+### 2. FIX B: Vertical Channel Bandwidth
+**Problem:** Outer loop used `omega_outer=0.1` rad/s on ALL axes. This limit comes from inner/outer loop separation which applies ONLY to horizontal axes (they act through tilt and attitude loop with `omega_inner≈0.7`). The vertical axis (UEN x=Up) acts directly through throttle, so it can be faster. The thrust drop case (15s, 0.90x) was failing because vertical loop lacked authority to compensate for 10% thrust loss.
+
+**Stability Analysis (`docs/vertical_channel.md`):**
+- Plant: double integrator `1/s²`
+- Throttle actuator lag: `1/(τs+1)` with `τ=0.1s`
+- PID controller: triple-pole gains at `ω_v` → `Kp=3ω_v²`, `Kd=3ω_v`, `Ki=ω_v³`
+- 50 Hz control delay: 1st-order Padé `e^(-s·dt) ≈ (1 - s·dt/2)/(1 + s·dt/2)`
+- Characteristic equation expanded to 4th order
+- **Constraint:** `ω_v ≤ 1/(10·τ) = 1.0` rad/s
+
+| ω_v | Kp_v | Kd_v | Ki_v | max Re(λ) | ω_v ≤ 1/(10τ) | Pass |
+|-----|------|------|------|-----------|---------------|------|
+| 0.2 | 0.12 | 0.60 | 0.008 | -0.0375 | True | ❌ |
+| 0.3 | 0.27 | 0.90 | 0.027 | -0.0712 | True | ✅ |
+| 0.5 | 0.75 | 1.50 | 0.125 | -0.1510 | True | ✅ |
+| 0.7 | 1.47 | 2.10 | 0.343 | -0.2394 | True | ✅ |
+| **1.0** | **3.00** | **3.00** | **1.000** | **-0.3798** | **True** | **✅** |
+
+**Selected:** `ω_v = 1.0` rad/s (largest satisfying both stability criteria)
+
+**Implementation in `src/rlv_gnc/control/cascade.py`:**
+- `CascadeConfig`: added `omega_v` parameter (default 1.0)
+- Separate gains: horizontal (`omega_outer=0.1`) vs vertical (`omega_v=1.0`)
+- `Kp_vert=3.0`, `Kd_vert=3.0`, `Ki_vert=1.0` (vs horizontal `Kp=0.03`, `Kv=0.3`, `Ki=0.001`)
+- Bandwidth checks in `__init__`: horizontal `omega_outer ≤ omega_inner/3`, vertical `omega_v ≤ 1/(10*tau_throttle)`
+- Separate integral clamps: vertical `|Ki_v * ∫e| ≤ 3.0` m/s² (rejects ~20% thrust loss), horizontal `|Ki_h * ∫e| ≤ 1.0` m/s²
+- Conditional integration for vertical: freeze vertical integrator while throttle command saturated at 0 or 1
+- Terminal mode: separate vertical PI unchanged, horizontal PID unchanged
+
+**Test Update (`tests/test_landing_sim.py`):**
+- Updated nominal expectations: speed=0.76, horiz_err=0.15, tilt=0.71 (was 0.99/0.81/0.70)
+- Changed `test_landing_sim_thrust_drop`: now asserts PASS (was asserting FAIL)
+
+**Test Update (`tests/test_cascade_mass.py`):**
+- Added `omega_v=0.2` to match old single-gain behavior for unit test
+
+### 3. Results
+
+**Step 10 Nominal (truth navigation):**
+- Speed: 0.76 m/s (< 2.0 ✓)
+- Horiz error: 0.15 m (< 5.0 ✓)
+- Tilt: 0.71° (< 5.0 ✓)
+- **PASS**
+
+**Step 13 Failure Cases (MEKF, seed=0):**
+
+| Case | Speed | HorizErr | Tilt | Pass | MaxPosErr | 3σPos | MaxVelErr | 3σVel |
+|------|-------|----------|------|------|-----------|-------|-----------|-------|
+| Nominal | 0.904 | 0.897 | 0.602 | ✅ | 2.794 | 7.735 | 0.133 | 0.535 |
+| GNSS Outage (20-35s) | 0.929 | 2.090 | 0.989 | ✅ | 9.414 | 16.500 | 1.384 | 2.572 |
+| **Thrust Drop (15s, 0.90x)** | **1.737** | **2.261** | **0.569** | **✅** | 2.794 | 7.735 | 0.133 | 0.535 |
+
+**Thrust drop now PASSES** — vertical channel compensates for 10% thrust loss.
+
+**7 Specific MEKF Seeds (95, 93, 66, 55, 1, 96, 0):**
+- All 7 PASSED (100% success rate)
+
+**Full Regression Test Suite:**
+- **111 passed, 1 skipped** (0 failed)
+
+### 4. Files Changed
+- `src/rlv_gnc/guidance/trajectory.py` — FIX A: `t_f` parameter, pure hover after gate
+- `src/rlv_gnc/control/cascade.py` — FIX B: separate vertical gains, conditional integration, higher clamp
+- `tests/test_landing_sim.py` — updated nominal expectations, thrust_drop now PASS
+- `tests/test_cascade_mass.py` — added omega_v=0.2 for unit test
+- `docs/vertical_channel.md` — NEW: stability analysis derivation with Padé delay
+
+### 5. Next Steps
+1. Continue with Step 12 (SCvX 6-DOF guidance)
