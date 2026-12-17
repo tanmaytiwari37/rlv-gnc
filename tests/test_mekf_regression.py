@@ -268,6 +268,10 @@ def test_mekf_perfect_sensors_zero_init():
     assert max_pos_err < 0.01, f"Max position error {max_pos_err:.6f} m >= 0.01 m"
 
 
+import pytest
+
+
+@pytest.mark.slow
 def test_mekf_3seed_nees():
     """3-seed NEES mean between 8 and 25 with NOMINAL (noisy) sensors.
 

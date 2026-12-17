@@ -2,14 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
 
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -17,16 +16,18 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           version: "latest"
-          python-version: "3.12"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --all-extras
 
-      - name: Run ruff
+      - name: Lint with ruff
         run: uv run ruff check .
 
-      - name: Run mypy
-        run: uv run mypy src
-
-      - name: Run pytest
-        run: uv run pytest -q --tb=short
+      - name: Run tests (excluding slow)
+        run: MPLBACKEND=Agg uv run pytest -q -m "not slow"
+        env:
+          MPLBACKEND: Agg

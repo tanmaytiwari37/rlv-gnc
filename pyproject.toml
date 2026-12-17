@@ -70,3 +70,8 @@ exclude = [
     "tests/*.py",
     "src/rlv_gnc/viz/landing_view.py",
 ]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: marks tests as slow (>30s) - run with -m 'not slow' to skip",
+]

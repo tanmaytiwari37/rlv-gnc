@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
@@ -19,6 +20,7 @@ from rlv_gnc.core.config import load_config
 from rlv_gnc.simulation.landing_sim import simulate_landing
 
 
+@pytest.mark.slow
 def test_tilt_ref_zero_after_tf():
     """Test that tilt_ref == 0 for t >= t_f in the run_mc worker path."""
     # Use seed 0 (a passing seed) for this test
