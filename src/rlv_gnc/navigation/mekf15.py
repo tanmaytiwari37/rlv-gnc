@@ -207,7 +207,8 @@ class MEKF15:
         a_start = C_hat @ a_hat + self.g_I
 
         # Quaternion propagation (exact exponential map for constant angular velocity)
-        rot_vec = 0.5 * w_hat * dt
+        # q(Δt) = exp(0.5 * w_hat * dt) = [cos(|w_hat|*dt/2), sin(|w_hat|*dt/2) * w_hat/|w_hat|]
+        rot_vec = w_hat * dt
         theta = np.linalg.norm(rot_vec)
         if theta < 1e-12:
             dq = np.array([1.0, 0.0, 0.0, 0.0])

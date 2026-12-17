@@ -118,8 +118,9 @@ def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any
     r0_nom = np.array([sim_cfg.init_altitude, 0.0, sim_cfg.init_downrange])
     v0_nom = np.array(sim_cfg.init_velocity)
     m0_nom = vehicle.mass_wet
-    r_tgt = np.zeros(3)
-    v_tgt = np.zeros(3)
+    # Gate target: 10m altitude, -0.75 m/s descent rate (UEN: x=Up)
+    r_tgt = np.array([10.0, 0.0, 0.0])
+    v_tgt = np.array([-0.75, 0.0, 0.0])
     t_go = 42.0
 
     lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
@@ -179,7 +180,8 @@ def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any
         truth_log_hz=100.0,
         atmosphere_dispersions=atmosphere_dispersions,
         vehicle_dispersions=vehicle_dispersions,
-        nav="mekf"
+        nav="mekf",
+        verbose=False  # Silence config prints in workers
     )
 
     wall_time = time.perf_counter() - start_time
@@ -260,6 +262,13 @@ def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any
                 if nees_vals:
                     mean_nees = np.mean(nees_vals)
 
+    # Flown fuel = initial mass - touchdown mass (from truth log)
+    flown_fuel = 0.0
+    if result.truth_log is not None and 'mass' in result.truth_log and len(result.truth_log['mass']) > 0:
+        m0 = result.truth_log['mass'][0]
+        m_td = result.truth_log['mass'][-1]
+        flown_fuel = m0 - m_td
+
     def to_python(val):
         """Convert numpy types to Python native types for JSON serialization."""
         if isinstance(val, (np.bool_, np.integer, np.floating)):
@@ -275,7 +284,8 @@ def run_single_mc(seed: int, config_path: Optional[str] = None) -> Dict[str, Any
         "horiz_err": to_python(result.horiz_err),
         "tilt": to_python(result.tilt),
         "max_gimbal": to_python(result.max_gimbal),
-        "fuel_used": to_python(result.lcvx_fuel),
+        "fuel_planned": to_python(result.lcvx_fuel),
+        "fuel_used": to_python(flown_fuel),  # Flown fuel = m0 - m_touchdown
         "contact_time": to_python(result.contact_time),
         "nav_pos_err": to_python(nav_pos_err),
         "nav_vel_err": to_python(nav_vel_err),
@@ -311,7 +321,8 @@ def print_summary(results: List[Dict], n_total: int):
         "horiz_err": "Horizontal Error (m)",
         "tilt": "Max Tilt (deg)",
         "max_gimbal": "Max Gimbal (deg)",
-        "fuel_used": "Fuel Used (kg)",
+        "fuel_used": "Flown Fuel (kg)",
+        "fuel_planned": "Planned Fuel (kg)",
     }
 
     for key, label in metrics.items():
@@ -350,12 +361,15 @@ def print_summary(results: List[Dict], n_total: int):
                     return fmt_str.format(val)
                 except (ValueError, TypeError):
                     return str(val)
+            fuel_used = r.get('fuel_used', 'N/A')
+            fuel_planned = r.get('fuel_planned', 'N/A')
             print(f"  seed={r['seed']}: passed={r['passed']}, "
                   f"speed={fmt(speed, '{:.2f}')}, "
                   f"horiz_err={fmt(horiz_err, '{:.2f}')}, "
                   f"tilt={fmt(tilt, '{:.2f}')}, "
                   f"max_gimbal={fmt(max_gimbal, '{:.2f}')}, "
-                  f"fuel={fmt(fuel, '{:.1f}')}, "
+                  f"fuel_flown={fmt(fuel_used, '{:.1f}')}, "
+                  f"fuel_planned={fmt(fuel_planned, '{:.1f}')}, "
                   f"mean_nees={fmt(mean_nees, '{:.2f}')}")
             if "error" in r:
                 print(f"    Error: {r['error']}")

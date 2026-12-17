@@ -61,6 +61,7 @@ def simulate_landing(
     nav: str = "truth",  # "truth" or "mekf"
     gnss_outage: Optional[Tuple[float, float]] = None,  # (start_time, end_time) no GNSS updates
     thrust_drop: Optional[Tuple[float, float]] = None,  # (start_time, factor) plant thrust x factor
+    verbose: bool = True,  # Print controller gains (disable for Monte Carlo workers)
 ) -> SimulationResult:
     """
     Run closed-loop 6-DOF landing simulation tracking LCvX 3-DOF reference.
@@ -151,7 +152,8 @@ def simulate_landing(
         terminal_altitude=10.0,  # h_gate = 10 m
         v_td=-0.75,              # v_td = 0.75 m/s down
         k_v=1.0,
-        k_iv=0.25
+        k_iv=0.25,
+        verbose=verbose
     )
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
     ctrl.set_reference_trajectory(ref)

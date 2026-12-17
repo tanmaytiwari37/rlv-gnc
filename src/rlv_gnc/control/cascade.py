@@ -83,6 +83,9 @@ class CascadeConfig:
     k_v: float = 1.0                 # s^-1: terminal vertical velocity gain
     k_iv: float = 0.25               # s^-1: terminal vertical integral gain
 
+    # Suppress gain printout (for Monte Carlo workers)
+    verbose: bool = True
+
 
 class CascadeController:
     """
@@ -159,12 +162,13 @@ class CascadeController:
                 f"omega_v={self.omega_v:.3f} > 1/(10*tau_throttle)={1.0/(10.0*tau_throttle):.3f}"
             )
 
-        print(f"  Outer loop horizontal: omega_outer={self.omega_outer:.3f} rad/s")
-        print(f"  Derived gains (triple pole): Kp={self.Kp_horiz:.4f} s^-2, Kv={self.Kv_horiz:.4f} s^-1, Ki={self.Ki_horiz:.6f} s^-3")
-        print(f"  Outer loop vertical: omega_v={self.omega_v:.3f} rad/s")
-        print(f"  Derived gains (triple pole): Kp_v={self.Kp_vert:.4f} s^-2, Kd_v={self.Kd_vert:.4f} s^-1, Ki_v={self.Ki_vert:.6f} s^-3")
-        print(f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, zeta_inner={self.zeta_inner:.3f}")
-        print(f"  Separation ratio: {self.omega_inner / self.omega_outer:.1f}x (need >= 3)")
+        if config.verbose:
+            print(f"  Outer loop horizontal: omega_outer={self.omega_outer:.3f} rad/s")
+            print(f"  Derived gains (triple pole): Kp={self.Kp_horiz:.4f} s^-2, Kv={self.Kv_horiz:.4f} s^-1, Ki={self.Ki_horiz:.6f} s^-3")
+            print(f"  Outer loop vertical: omega_v={self.omega_v:.3f} rad/s")
+            print(f"  Derived gains (triple pole): Kp_v={self.Kp_vert:.4f} s^-2, Kd_v={self.Kd_vert:.4f} s^-1, Ki_v={self.Ki_vert:.6f} s^-3")
+            print(f"  Inner loop: omega_inner={self.omega_inner:.3f} rad/s, zeta_inner={self.zeta_inner:.3f}")
+            print(f"  Separation ratio: {self.omega_inner / self.omega_outer:.1f}x (need >= 3)")
 
         # Gimbal rate limit (rad/s) - matches actuator
         self.gimbal_rate_max = np.radians(config.gimbal_rate_max_deg_s)
