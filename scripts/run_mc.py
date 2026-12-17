@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from rlv_gnc.core.config import load_config
 from rlv_gnc.core.quaternion import quat_mul
-from rlv_gnc.simulation.landing_sim import simulate_landing
+from rlv_gnc.simulation.landing_sim import SimulationResult, simulate_landing
 
 # Dispersion definitions matching step_10b_dispersions.py (1-sigma values)
 DISPERSIONS = {
@@ -65,12 +65,17 @@ def load_existing_results(output_file: Path) -> dict[int, dict]:
     return completed
 
 
-def run_single_mc(seed: int, config_path: str | None = None) -> dict[str, Any]:
+def run_single_mc(
+    seed: int,
+    config_path: str | None = None,
+    return_full_result: bool = False,
+) -> dict[str, Any] | SimulationResult:
     """
     Run a single Monte Carlo case with given seed.
 
     The seed controls BOTH physical dispersions AND sensor noise.
-    Returns a dictionary with all metrics.
+    Returns a dictionary with all metrics, or the full SimulationResult if
+    return_full_result=True.
     """
     start_time = time.perf_counter()
 
@@ -272,7 +277,7 @@ def run_single_mc(seed: int, config_path: str | None = None) -> dict[str, Any]:
             return val.item()
         return val
 
-    return {
+    metrics = {
         "seed": to_python(seed),
         "passed": to_python(result.passed),
         "v_vert": to_python(result.v_vert),
@@ -295,6 +300,10 @@ def run_single_mc(seed: int, config_path: str | None = None) -> dict[str, Any]:
         "lcvx_status": result.lcvx_status,
         "lcvx_tf": to_python(result.lcvx_tf)
     }
+
+    if return_full_result:
+        return result
+    return metrics
 
 
 def print_summary(results: list[dict], n_total: int):

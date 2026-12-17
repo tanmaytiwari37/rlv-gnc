@@ -3,6 +3,7 @@
 Single-run landing viewer.
 
 Runs one landing simulation and produces an interactive HTML file using Plotly.
+For Monte Carlo seeds, uses the exact same code path as run_mc.py (run_single_mc).
 """
 from __future__ import annotations
 
@@ -14,10 +15,12 @@ from pathlib import Path
 # Ensure src is in path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from rlv_gnc.core.config import load_config
-from rlv_gnc.simulation.landing_sim import simulate_landing
+from rlv_gnc.simulation.landing_sim import SimulationResult
 from rlv_gnc.viz.adapter import result_to_view_data
 from rlv_gnc.viz.landing_view import save_html
+
+# Import run_single_mc from run_mc for Monte Carlo seed mode
+from run_mc import run_single_mc
 
 
 def main():
@@ -35,16 +38,18 @@ def main():
     args = parser.parse_args()
 
     print(f"Running seed={args.seed}, nav={args.nav}...")
-    cfg = load_config()
 
-    result = simulate_landing(
-        cfg,
+    # Use run_single_mc from run_mc.py for EXACT Monte Carlo reproduction
+    # This applies the same dispersions, sensor noise, and nav mode
+    result = run_single_mc(
         seed=args.seed,
-        truth_log=True,
-        truth_log_hz=100.0,
-        nav=args.nav,
-        verbose=False,
+        return_full_result=True,
     )
+
+    # run_single_mc with return_full_result=True returns SimulationResult
+    # Verify type
+    if not isinstance(result, SimulationResult):
+        raise TypeError(f"Expected SimulationResult, got {type(result)}")
 
     # Build data dict for landing_view
     data = result_to_view_data(result, args.seed, args.nav)
