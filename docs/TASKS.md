@@ -32,7 +32,7 @@ only to EXPOSE data (read-only), never to change behaviour.
 verify: `MPLBACKEND=Agg uv run python scripts/demo.py --seed 0 --no-open` and `--seed 95 --no-open`;
 Result: "Seed 0 | nav=mekf | PASS" + "Saved: ...demo_seed0.html (980.2 KB)"; "Seed 95 | nav=mekf | PASS" + "Saved: ...demo_seed95.html (988.3 KB)". Full suite 112 passed, 1 skipped.
 
-## T2 DONE <commit-hash> - "RLV Landing Lab" browser app (Streamlit)
+## T2 DONE 4c5956785f909dca836e5927d64ad415ac16d3a9 - "RLV Landing Lab" browser app (Streamlit)
 New files only, except OPTIONAL fixed-value overrides in simulate_landing (default None = current behaviour):
 wind vector, thrust_scale, initial position offset, initial velocity offset.
 1. `uv add streamlit`
