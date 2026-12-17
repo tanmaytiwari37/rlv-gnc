@@ -83,10 +83,11 @@ verify: `uv run ruff check .` clean; full suite 0 failed; step_10 nominal prints
 (print before and after).
 Result: ruff clean on src/; 112 passed, 1 skipped; step_10 Touchdown: speed=0.76 m/s, horiz_err=0.15 m, tilt=0.71 deg (unchanged).
 
-## T6 TODO - Continuous integration
+## T6 DONE 0d3c546 - Continuous integration
 Mark tests slower than 30 s with `@pytest.mark.slow` (register the marker). `.github/workflows/ci.yml`: ubuntu-latest,
 astral-sh/setup-uv, `uv sync`, `uv run ruff check .`, `MPLBACKEND=Agg uv run pytest -q -m "not slow"`.
 verify: locally `MPLBACKEND=Agg uv run pytest -q -m "not slow"` runs in < 3 min with 0 failed. Result = that line.
+Result: 110 passed, 1 skipped, 2 deselected in 88.69s (0:01:28). slow markers: test_mekf_3seed_nees (44.98s), test_tilt_ref_zero_after_tf (31.26s).
 
 ## T7 [REVIEW] - Stop here
 Tell the user: "Queue done. Send Claude chat: docs/diag_throttle_margin.txt (T3), and the Result lines of T1-T6."
