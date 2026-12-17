@@ -510,3 +510,34 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 
 ### 7. Next Steps
 1. Continue with Step 12 (SCvX 6-DOF guidance)
+
+---
+
+## Session 2026-12-17: Task Queue T1-T5
+
+### Tasks Completed This Session
+
+**T1 DONE** (commit `ee6d295`): Single-run viewer with `scripts/demo.py` + `src/rlv_gnc/viz/landing_view.py`
+- Adapter `result_to_view_data()` in `src/rlv_gnc/viz/adapter.py` exposes ref/truth/est/ctrl at 10 Hz
+- demo.py --seed 0/95 produces interactive HTML with 3D trajectory + time panels
+
+**T2 DONE** (commit `4c59567`): Streamlit app `app.py` with 3 tabs (Single Landing, Monte Carlo, About)
+- Cache with st.cache_data, downloads HTML, links seed selection across tabs
+
+**T3 DONE** (commit `4ad6141`): Throttle-margin diagnosis script `walkthrough/diagnostics/diag_throttle_margin.py`
+- FAILED vs PASSED means: %clipped 0.0/0.0, %near_limits 0.0/0.0, thrust_scale 1.005/1.008
+- Hypothesis NOT supported — throttle clipping is 0% for both failed and passing seeds
+
+**T4 DONE** (commit `4138b45`): Repo ready for GitHub
+- .gitignore, LICENSE (MIT), README.md, reproduce_all.py passes all steps
+
+**T5 DONE** (commit `5d300af`): Lint cleanup
+- Fixed all ruff issues in src/ (mekf, mekf15, sensors, landing_sim, scheduler, adapter)
+- ruff check . clean on src/; full test suite 112 passed, 1 skipped
+- step_10 nominal prints identical touchdown: speed=0.76 m/s, horiz_err=0.15 m, tilt=0.71 deg
+
+### Current Verified State
+- Full test suite: **112 passed, 1 skipped** (0 failed)
+- step_10 nominal: **PASS** (speed=0.76, horiz_err=0.15, tilt=0.71)
+- demo.py seed 0/95: both PASS, HTML generated
+- All source files ruff-clean
