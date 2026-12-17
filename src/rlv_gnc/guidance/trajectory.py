@@ -59,7 +59,8 @@ class Trajectory:
                  omega: np.ndarray = None,
                  thrust: np.ndarray = None,
                  gimbal: np.ndarray = None,
-                 mass: np.ndarray = None):
+                 mass: np.ndarray = None,
+                 t_f: float = None):
         """
         Initialize trajectory.
 
@@ -72,6 +73,7 @@ class Trajectory:
             thrust: Thrust magnitude [N] (scalar or [N])
             gimbal: Gimbal angles [3, N] (rad)
             mass: Mass [N] (kg)
+            t_f: LCvX final time (gate time). For t >= t_f, feed-forward is pure hover (zero tilt).
         """
         if time is not None:
             self.time = np.asarray(time)
@@ -87,6 +89,7 @@ class Trajectory:
         self.thrust = thrust
         self.gimbal = gimbal
         self.mass = mass
+        self.t_f = t_f  # LCvX final time; after this, feed-forward is pure hover
 
     @classmethod
     def from_lcvx_solution(cls, result: dict) -> "Trajectory":
@@ -189,13 +192,39 @@ class Trajectory:
         omega_des_d = np.hstack([omega_des_d, omega_final])
         gimbal_des_d = np.hstack([gimbal_des_d, gimbal_final])
 
-        return cls(t_dense, pos_d, vel_d, q_ref_d, omega_des_d, thrust_mag_d, gimbal_des_d, mass_d)
+        return cls(t_dense, pos_d, vel_d, q_ref_d, omega_des_d, thrust_mag_d, gimbal_des_d, mass_d, t_f=t_final)
 
     def interpolate(self, t: float) -> TrajectoryPoint:
-        """Interpolate trajectory at time t."""
+        """Interpolate trajectory at time t.
+
+        For t >= t_f (LCvX final time), returns gate state with zero tilt (pure hover).
+        """
         if self.N == 0:
             raise ValueError("Empty trajectory")
 
+        # For t >= t_f: return gate state with pure hover (zero tilt, cancel gravity)
+        if self.t_f is not None and t >= self.t_f:
+            # Gate state: position at [10, 0, 0], velocity at [-0.75, 0, 0]
+            # Upright quaternion (zero tilt)
+            q_hover = np.array([1.0, 0.0, 0.0, 0.0])
+            # Hover thrust = mass * g (to cancel gravity)
+            # Use the final mass from trajectory
+            mass_final = self.mass[-1] if self.mass is not None and len(self.mass) > 0 else 1.0
+            thrust_hover = mass_final * 9.81
+
+            # Return gate state with zero tilt
+            return TrajectoryPoint(
+                t=t,
+                r_I=np.array([10.0, 0.0, 0.0]),
+                v_I=np.array([-0.75, 0.0, 0.0]),
+                q_IB=q_hover,
+                omega_B=np.array([0.0, 0.0, 0.0]),
+                thrust=thrust_hover,
+                gimbal=np.zeros(3),
+                mass=mass_final
+            )
+
+        # Normal interpolation for t < t_f
         # Clamp to bounds
         t = np.clip(t, self.time[0], self.time[-1])
 
