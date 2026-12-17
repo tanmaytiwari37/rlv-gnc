@@ -8,10 +8,23 @@ wheels/
 
 # Virtual environments
 .venv
+.env
+.env.*
+
+# Outputs
 logs/
 runs/
 *.h5
 *.npz
-__pycache__/
 *.nbi
 *.nbc
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
