@@ -200,23 +200,32 @@ Decision rule (apply it exactly, write the decision and both tables into docs/SE
  - otherwise default stays OFF (keep the option).
 Result = the make_figures table + the decision.
 
-## T19 TODO - Final Monte Carlo with the final default
+## T19 DONE 9ce277e - Final Monte Carlo with the final default (OFF)
 Same background exception as T18. Run 100 runs with the final default (from T18), output runs/mc_final.jsonl
-(add an --output option to run_mc.py if needed), then:
+(added --output option to run_mc.py), then:
   MPLBACKEND=Agg uv run python scripts/make_figures.py --input runs/mc_final.jsonl --out docs/figures
-Save the printed table to docs/results_summary.md (plus date, commit hash, and whether replanning was on).
-Result = the table.
+Saved printed table to docs/results_summary.md (date 2026-12-26, commit 9ce277e, replanning OFF).
+Result:
+| Metric | Mean | 95th pct | Max | Limit |
+|---|---|---|---|---|
+| Touchdown speed [m/s] | 1.27 | 2.51 | 17.07 | 2 m/s |
+| Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 m |
+| Tilt [deg] | 1.73 | 4.17 | 30.70 | 5 deg |
+| Max gimbal [deg] | 2.92 | 4.07 | 11.60 | |
+| Fuel used [kg] | 3821.01 | 3918.21 | 3928.06 | |
+| Mean NEES [-] | 9.00 | 12.01 | 13.64 | |
+Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96. 92/100 passed (92.0%).
 
-## T20 TODO - Seed 95 diagnosis (DIAGNOSIS ONLY, no behaviour change)
+## T20 DONE 9ce277e - Seed 95 diagnosis (DIAGNOSIS ONLY, no behaviour change)
 Seed 95 fails with or without replanning (tilt reaches the 30 deg clamp, ~16 m/s) -> it loses ATTITUDE control,
-not a guidance problem. Using run_single_mc for seed 95 and seed 0 (reference), write docs/diag_seed95.md with:
- - its dispersion draws (mass, inertia scale, thrust scale, Isp, wind vector, dr0, dv0, att0, omega0);
- - a 1 Hz table t=0..touchdown: tilt_ref, tilt_cmd, tilt_act, attitude error (deg), body rates (deg/s),
+not a guidance problem. Using run_single_mc for seed 95 and seed 0 (reference), wrote docs/diag_seed95.md with:
+ - dispersion draws (mass, inertia scale, thrust scale, Isp, wind vector, dr0, dv0, att0, omega0);
+ - 1 Hz table t=0..touchdown: tilt_ref, tilt_cmd, tilt_act, attitude error (deg), body rates (deg/s),
    gimbal cmd and actual (deg), gimbal rate (deg/s), throttle, MEKF attitude error vs truth (deg), mode;
- - the first time each happens: |attitude error| > 5 deg, gimbal within 0.5 deg of 15 deg, gimbal rate at its
+ - first time each happens: |attitude error| > 5 deg, gimbal within 0.5 deg of 15 deg, gimbal rate at its
    20 deg/s limit, tilt clamp active, MEKF attitude error > 1 deg;
  - same table for seed 0, and one paragraph of facts only (which event comes first). No fixes.
-Result = the list of "first time" events for seed 95 vs seed 0.
+Result = first-time events for seed 95 vs seed 0 (see docs/diag_seed95.md).
 
 ## T21 TODO - Free-final-time LCvx (optional; BLOCKED if > 45 min)
 Replace the hard-coded t_go = 42 s by a golden-section search over t_f in [30, 60] s minimising fuel among
