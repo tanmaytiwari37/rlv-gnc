@@ -114,8 +114,7 @@ In .github/workflows/ci.yml change the ruff step to: `uv run ruff check src app.
 do NOT edit any other file. verify: `uv run ruff check src app.py` clean. Result = that line.
 Result: `uv run ruff check src app.py` -> All checks passed!; full suite 112 passed, 1 skipped (0 failed)
 
-## T10 [REVIEW] - Stop here
-Tell the user: "Send Claude chat: the T8 Result and docs/diag_throttle_margin.txt."
+## T10 DONE (reviewed in chat)
 
 ## T11 TODO - Delete unused code
 grep which modules are imported by src/rlv_gnc/simulation, scripts/, app.py and walkthrough/step_10*, step_11*, step_13*.
