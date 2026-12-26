@@ -587,6 +587,41 @@ T10 [REVIEW] — user to send Claude chat: the T8 Result and docs/diag_throttle_
   speed=0.76 m/s, horiz_err=0.15 m, tilt=0.71 deg (unchanged); step_11 MEKF NEES PASS; step_13 all 3 cases PASS;
   demo seed 0 PASS (`runs/demo_seed0.html`).
 
+---
+
+## Session 2026-12-26: Task Queue T12
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T12 DONE** (commit `5b8e3b0`): Replanning part 1 — LCvx re-solve from any state (offline).
+
+- `src/rlv_gnc/guidance/replanner.py`: replaced `replan(current_time, nav_state)` with
+  `replan(r, v, m, t_now)` that re-solves LCvx to the fixed gate ([10,0,0], [-0.75,0,0]) with
+  `t_go = clamp(t_f_original - t_now, 8 s min)`, warm solver config after the first solve,
+  1.0 s solver time limit, and fallback to the previous reference on failure/timeout.
+  Dropped the now-dead `should_replan`/`estimate_time_to_go`/`estimate_mass` helpers;
+  kept `get_reference`/`get_trajectory`.
+- `tests/test_guidance.py`: updated `TestGuidanceReplanner` to the new API.
+- `tests/test_replan.py` (NEW): success path, warm start, t_go floor, fallback-to-previous-
+  reference on failure and on timeout (monkeypatched solver), and no-previous -> None.
+- `walkthrough/diagnostics/diag_replan_offline.py` (NEW): re-plan from the seed-0 truth log
+  at t = 5, 10, 20, 30 s via `run_single_mc(return_full_result=True)`.
+
+### Verify results
+
+diag_replan_offline.py output (all succeed, each < 1.0 s, start error < 0.01 m):
+
+| t_now | t_go | success | solve_time[s] | start_err[m] |
+| 5.0 | 37.0 | True | 0.7272 | 0.000000 |
+| 10.0 | 32.0 | True | 0.5248 | 0.000000 |
+| 20.0 | 22.0 | True | 0.5384 | 0.000000 |
+| 30.0 | 12.0 | True | 0.5048 | 0.000000 |
+
+Full test suite: 94 passed, 1 skipped, 0 failed (157.24s).
+`uv run ruff check src app.py`: All checks passed!
+
 ### Next TODO
 
-**T12 TODO** - Replanning part 1: LCvx re-solve from any state (offline): add `replan(r, v, m, t_now)`.
+**T13 TODO** - Replanning part 2: closed loop — add `replan_period` option to `simulate_landing`.

@@ -125,12 +125,17 @@ Result: pytest "88 passed, 1 skipped, 0 failed"; step_10 nominal PASS (speed=0.7
 unchanged); step_11 MEKF "RESULT: PASS - MEKF is consistent"; step_13 all 3 cases PASS (nominal/GNSS-outage/thrust-drop);
 demo seed 0 "Title: Seed 0 | nav=mekf | PASS".
 
-## T12 TODO - Replanning part 1: LCvx re-solve from any state (offline)
-Add replan(r, v, m, t_now) that solves LCvx from the given state to the same gate ([10,0,0], [-0.75,0,0]) with
-t_go = t_f_original - t_now (minimum 8 s), warm-started from the previous solution, with a 1.0 s solver time limit,
-returning success, the new reference and solve time. If it fails or times out, return the previous reference.
-verify: from the seed-0 truth log, replan at t = 5, 10, 20, 30 s: all succeed, each solve < 1.0 s (print times),
-the new reference starts at the given state (error < 0.01 m). Unit test for the fallback path. Result = table of times.
+## T12 DONE 5b8e3b0 - Replanning part 1: LCvx re-solve from any state (offline)
+Added GuidanceReplanner.replan(r, v, m, t_now): re-solves LCvx to the gate ([10,0,0], [-0.75,0,0]) with
+t_go = clamp(t_f_original - t_now, 8 s min), warm config after the first solve, 1.0 s solver time limit,
+falls back to the previous reference on failure/timeout.
+Verify output (seed-0 truth log, replan at t=5/10/20/30 s):
+| t_now | t_go | success | solve_time[s] | start_err[m] |
+| 5.0 | 37.0 | True | 0.7272 | 0.000000 |
+| 10.0 | 32.0 | True | 0.5248 | 0.000000 |
+| 20.0 | 22.0 | True | 0.5384 | 0.000000 |
+| 30.0 | 12.0 | True | 0.5048 | 0.000000 |
+All succeed, each < 1.0 s, reference start error < 0.01 m. Fallback unit tests pass (failure/timeout keep previous reference; no previous -> None). Full suite 94 passed, 1 skipped (0 failed).
 
 ## T13 TODO - Replanning part 2: closed loop
 In simulate_landing add option replan_period (default None = current behaviour). When set (try 2.0 s): every period
