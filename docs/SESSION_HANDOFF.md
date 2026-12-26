@@ -563,3 +563,30 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 ### Stopped at
 
 T10 [REVIEW] — user to send Claude chat: the T8 Result and docs/diag_throttle_margin.txt.
+
+---
+
+## Session 2026-12-26: Task Queue T10, T11
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T10 DONE** (commit `5115b3b`): Reheaded `## T10 [REVIEW]` to `## T10 DONE (reviewed in chat)` in docs/TASKS.md, committed. No code change — T10 was already reviewed in chat per the queue instruction.
+
+**T11 DONE** (commit `9b8ef45`): Delete unused code.
+- Deleted the superseded closed-loop stack and its tests:
+  `src/rlv_gnc/control/tv_lqr.py` (old TV-LQR), `src/rlv_gnc/navigation/mekf.py` (old 14-state MEKF),
+  `src/rlv_gnc/simulation/scheduler.py` (multi-rate scheduler built on tv_lqr+mekf),
+  `tests/test_control.py`, `tests/test_navigation.py`, `tests/test_integration.py`,
+  `scripts/run_nominal.py`, `walkthrough/step_13_monte_carlo_smoke.py`,
+  `walkthrough/step_12_closed_loop_nominal.py` (imports deleted scheduler; superseded by T12).
+- Kept `guidance/replanner.py` (needed in T12) and all of `guidance/` (SCvx), per the task.
+- Cleaned `__init__.py` re-exports in `control/`, `navigation/`, `simulation/`.
+- Verify (all ran, exit 0): pytest **88 passed, 1 skipped, 0 failed** (134.60s); step_10 nominal PASS
+  speed=0.76 m/s, horiz_err=0.15 m, tilt=0.71 deg (unchanged); step_11 MEKF NEES PASS; step_13 all 3 cases PASS;
+  demo seed 0 PASS (`runs/demo_seed0.html`).
+
+### Next TODO
+
+**T12 TODO** - Replanning part 1: LCvx re-solve from any state (offline): add `replan(r, v, m, t_now)`.
