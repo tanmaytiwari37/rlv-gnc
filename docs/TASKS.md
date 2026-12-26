@@ -154,5 +154,17 @@ seeds 6/66/93/95/96 improved but still FAIL; all solve times < 1.0 s (max 0.861s
 | 95 | FAIL speed=17.07 horiz=34.40 tilt=30.70 | FAIL speed=16.47 horiz=32.28 tilt=29.54 | 16 | 1 | 0.715 |
 | 96 | FAIL speed=2.50 horiz=2.94 tilt=4.11 | FAIL speed=2.79 horiz=2.22 tilt=4.21 | 16 | 1 | 0.694 |
 
-## T14 [REVIEW] - Stop here
-Tell the user: "Send Claude chat the T12 and T13 Result tables."
+## T14 DONE (reviewed in chat)
+
+## T15 DONE fb12efb - Monte Carlo option for replanning
+Added `--replan-period` to scripts/run_mc.py (default None = current behaviour), passed through run_single_mc to
+simulate_landing(replan_period=...). Output file name gets suffix `_replan<P>` when on; each saved run includes
+replans / replan_fails / max_solve_s.
+Result: `MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 2 --replan-period 2.0` wrote
+runs/mc_mekf_2_replan2.0.jsonl (seed 0: PASS speed=0.83 m/s, horiz=1.19 m, tilt=0.97 deg, replans=16,
+fails=4, max_solve_s=1.12). Without the flag, runs/mc_mekf_2.jsonl seed 0 identical to before
+(speed=0.85 m/s, horiz=1.18 m, tilt=0.88 deg) with replans=0, fails=0, max_solve_s=0.0. Full suite
+94 passed, 1 skipped (0 failed).
+
+## T16 [REVIEW] - Stop here
+Tell the user: "Run the Monte Carlo with --replan-period 2.0 and send Claude chat the make_figures table."

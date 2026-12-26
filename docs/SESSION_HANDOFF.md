@@ -111,6 +111,36 @@ Tested ω_outer=0.15 (Kv=0.45, Kp=0.0675, Ki=0.003375) per linear analysis sugge
 
 ---
 
+---
+
+## Session 2026-12-26: Task Queue T14, T15
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T14 DONE (reviewed in chat):** Reheaded `## T14 [REVIEW]` to `## T14 DONE (reviewed in chat)` in docs/TASKS.md.
+No code change; T14 was already reviewed in chat per the queue instruction.
+
+**T15 DONE fb12efb - Monte Carlo option for replanning:** Added `--replan-period` to `scripts/run_mc.py`
+(default None = current behaviour), passed through `run_single_mc` to `simulate_landing(replan_period=...)`.
+Output file name gets suffix `_replan<P>` when on (e.g. `runs/mc_mekf_2_replan2.0.jsonl`); each saved run
+includes `replans` / `replan_fails` / `max_solve_s`.
+
+### Verify results
+
+`MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 2 --replan-period 2.0` wrote
+`runs/mc_mekf_2_replan2.0.jsonl` (seed 0: PASS speed=0.83 m/s, horiz=1.19 m, tilt=0.97 deg,
+replans=16, fails=4, max_solve_s=1.12s). Without the flag, `runs/mc_mekf_2.jsonl` seed 0 identical to
+before (speed=0.85 m/s, horiz=1.18 m, tilt=0.88 deg) with replans=0, fails=0, max_solve_s=0.0.
+Full test suite: 94 passed, 1 skipped, 0 failed (201.37s).
+
+### Stopped at
+
+T16 [REVIEW] — user to run the Monte Carlo with `--replan-period 2.0` and send Claude chat the make_figures table.
+
+---
+
 ## 6. How to Run
 
 ```bash
