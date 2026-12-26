@@ -237,13 +237,15 @@ Code change: Added `t_go: float = 42.0` parameter to simulate_landing() and run_
 plus `--t-go` CLI option. Search available via --t-go but default unchanged.
 Result: fuel vs t_f table + before/after table + decision (see SESSION_HANDOFF.md T21 section).
 
-## T22 TODO - Update README numbers from the final results
-Edit README.md ONLY in these places, with numbers copied from docs/results_summary.md and command output:
-the "Results at a glance" table (Monte Carlo line, NEES line, test count from the current pytest run),
-the "Monte Carlo statistics" block (paste the results_summary table, drop rows without data),
-and add one short "Replanning experiment" paragraph under "Known limits & future work" with the T18 table and
-the decision. If T21 was adopted, change "fixed flight time (42 s)" accordingly. Do not change any other text.
-verify: README renders (no broken table rows); all figure paths exist. Result = the new "Results at a glance" table.
+## T22 DONE 8d1ff3b - Update README numbers from the final results
+Edited README.md ONLY:
+- "Results at a glance": test suite 94 passed, 1 skipped, 0 failed
+- "Monte Carlo statistics" block: updated with T19 final table (92/100 pass)
+- Added "Replanning experiment" paragraph under "Known limits & future work" with T18 table and decision
+- T21 not adopted, so "fixed flight time (42 s)" unchanged
+
+verify: README table rows valid; all figure paths exist (mc_touchdown.png, mc_histograms.png, mc_nees.png).
+Result = the new "Results at a glance" table.
 
 ## T23 [REVIEW] - Stop here
 Tell the user: "Queue finished. Send Claude chat: the T17 table, docs/results_summary.md, docs/diag_seed95.md,

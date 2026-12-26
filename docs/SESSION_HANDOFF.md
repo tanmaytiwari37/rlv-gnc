@@ -292,6 +292,11 @@ Format: PASS/FAIL speed/horiz/tilt/fuel.
 
 **Code change:** Added `t_go: float = 42.0` parameter to `simulate_landing()` (landing_sim.py) and `run_single_mc()` (run_mc.py), plus `--t-go` CLI option. The search remains available via `--t-go` but the default stays 42.0.
 
+**T22 DONE** (commit `8d1ff3b`) — README.md updated:
+- Results at a glance: test suite 94 passed, 1 skipped
+- Monte Carlo statistics table: T19 final results (92/100 pass)
+- Added "Replanning experiment" paragraph under Known limits & future work
+
 ## 6. How to Run
 
 ```bash
