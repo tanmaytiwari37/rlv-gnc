@@ -298,6 +298,9 @@ def run_single_mc(
         "nav_vel_1sigma": to_python(nav_vel_1sigma),
         "nav_tilt_1sigma": to_python(nav_tilt_1sigma),
         "mean_nees": to_python(mean_nees),
+        "replans": to_python(result.replan_count),
+        "replan_fails": to_python(result.replan_failures),
+        "max_solve_s": to_python(result.replan_max_solve_time),
         "wall_time": to_python(wall_time),
         "lcvx_status": result.lcvx_status,
         "lcvx_tf": to_python(result.lcvx_tf)
@@ -405,6 +408,8 @@ def main():
                         help="Path to vehicle config YAML (default: use built-in)")
     parser.add_argument("--output-dir", type=str, default="runs",
                         help="Output directory for results (default: runs)")
+    parser.add_argument("--replan-period", type=float, default=None,
+                        help="LCvx re-plan period [s] from the MEKF estimate (None = disabled, current behaviour)")
     args = parser.parse_args()
 
     n_runs = args.num_runs
@@ -412,7 +417,10 @@ def main():
     output_dir = Path(args.output_dir)
     output_dir.mkdir(exist_ok=True)
 
-    output_file = output_dir / f"mc_mekf_{n_runs}.jsonl"
+    if args.replan_period is not None:
+        output_file = output_dir / f"mc_mekf_{n_runs}_replan{args.replan_period}.jsonl"
+    else:
+        output_file = output_dir / f"mc_mekf_{n_runs}.jsonl"
 
     # Load already completed seeds
     completed = load_existing_results(output_file)
@@ -442,7 +450,8 @@ def main():
 
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         future_to_seed = {
-            executor.submit(run_single_mc, seed, config_path): seed
+            executor.submit(run_single_mc, seed, config_path,
+                            replan_period=args.replan_period): seed
             for seed in seeds_to_run
         }
 
