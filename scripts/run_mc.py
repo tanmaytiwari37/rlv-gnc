@@ -70,6 +70,7 @@ def run_single_mc(
     config_path: str | None = None,
     return_full_result: bool = False,
     replan_period: float | None = None,
+    t_go: float = 42.0,
 ) -> dict[str, Any] | SimulationResult:
     """
     Run a single Monte Carlo case with given seed.
@@ -124,7 +125,6 @@ def run_single_mc(
     # Gate target: 10m altitude, -0.75 m/s descent rate (UEN: x=Up)
     r_tgt = np.array([10.0, 0.0, 0.0])
     v_tgt = np.array([-0.75, 0.0, 0.0])
-    t_go = 42.0
 
     lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
     lcvx_res = lcvx.solve(r0_nom, v0_nom, m0_nom, r_tgt, v_tgt, t_go)
@@ -185,6 +185,7 @@ def run_single_mc(
         vehicle_dispersions=vehicle_dispersions,
         nav="mekf",
         replan_period=replan_period,
+        t_go=t_go,
         verbose=False  # Silence config prints in workers
     )
 
@@ -428,6 +429,8 @@ def main():
                         help="Explicit output JSONL file path (overrides default mc_mekf_<N>[_replan<P>].jsonl)")
     parser.add_argument("--replan-period", type=float, default=None,
                         help="LCvx re-plan period [s] from the MEKF estimate (None = disabled, current behaviour)")
+    parser.add_argument("--t-go", type=float, default=42.0,
+                        help="LCvX time-to-go for the initial solve [s] (default: 42.0)")
     args = parser.parse_args()
 
     n_runs = args.num_runs
@@ -472,7 +475,8 @@ def main():
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         future_to_seed = {
             executor.submit(run_single_mc, seed, config_path,
-                            replan_period=args.replan_period): seed
+                            replan_period=args.replan_period,
+                            t_go=args.t_go): seed
             for seed in seeds_to_run
         }
 

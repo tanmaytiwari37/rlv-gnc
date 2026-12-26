@@ -83,6 +83,7 @@ def simulate_landing(
     gnss_outage: tuple[float, float] | None = None,  # (start_time, end_time) no GNSS updates
     thrust_drop: tuple[float, float] | None = None,  # (start_time, factor) plant thrust x factor
     replan_period: float | None = None,  # LCvx re-plan period [s] from MEKF estimate (None = disabled)
+    t_go: float = 42.0,  # LCvX time-to-go for the initial solve (s)
     verbose: bool = True,  # Print controller gains (disable for Monte Carlo workers)
 ) -> SimulationResult:
     """
@@ -144,7 +145,6 @@ def simulate_landing(
     # UEN: x=Up, so r_tgt = [10, 0, 0], v_tgt = [-0.75, 0, 0]
     r_tgt = np.array([10.0, 0.0, 0.0])
     v_tgt = np.array([-0.75, 0.0, 0.0])
-    t_go = 42.0  # from prior runs
 
     lcvx = LCvX3DOF(lcvx_cfg, vehicle, env, guidance_cfg)
     lcvx_res = lcvx.solve(r0, v0, m0, r_tgt, v_tgt, t_go)
