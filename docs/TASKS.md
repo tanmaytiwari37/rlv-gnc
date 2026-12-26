@@ -115,3 +115,26 @@ verify: `uv run ruff check .` clean; full suite 0 failed. Result = the ruff line
 
 ## T10 [REVIEW] - Stop here
 Tell the user: "Send Claude chat: the T8 Result and docs/diag_throttle_margin.txt."
+
+## T11 TODO - Delete unused code
+grep which modules are imported by src/rlv_gnc/simulation, scripts/, app.py and walkthrough/step_10*, step_11*, step_13*.
+Delete modules used by none of them (expected: old TV-LQR, old 14-state MEKF) and their tests. KEEP the guidance
+replanner (needed in T12) and everything under guidance/ related to SCvx. List files before deleting.
+verify: full suite 0 failed; scripts/reproduce_all.py all PASS. Result = deleted files + pytest line.
+
+## T12 TODO - Replanning part 1: LCvx re-solve from any state (offline)
+Add replan(r, v, m, t_now) that solves LCvx from the given state to the same gate ([10,0,0], [-0.75,0,0]) with
+t_go = t_f_original - t_now (minimum 8 s), warm-started from the previous solution, with a 1.0 s solver time limit,
+returning success, the new reference and solve time. If it fails or times out, return the previous reference.
+verify: from the seed-0 truth log, replan at t = 5, 10, 20, 30 s: all succeed, each solve < 1.0 s (print times),
+the new reference starts at the given state (error < 0.01 m). Unit test for the fallback path. Result = table of times.
+
+## T13 TODO - Replanning part 2: closed loop
+In simulate_landing add option replan_period (default None = current behaviour). When set (try 2.0 s): every period
+until t_f - 8 s, call replan() from the MEKF ESTIMATE and switch the controller to the new reference (reset the outer
+integrators). Log number of replans, failures and max solve time.
+verify: seed 0 still PASS; run seeds 1, 6, 48, 55, 66, 93, 95, 96 with replan_period=2.0 via run_single_mc and print
+speed / horiz / tilt BEFORE vs AFTER. Do not run the 100-run Monte Carlo. Result = that table.
+
+## T14 [REVIEW] - Stop here
+Tell the user: "Send Claude chat the T12 and T13 Result tables."
