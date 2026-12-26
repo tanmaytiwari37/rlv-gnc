@@ -2,8 +2,15 @@
 Guidance Replanner
 
 Handles periodic re-planning for closed-loop guidance.
+
+Re-solves the 3-DOF LCvx problem from the current state to the fixed landing
+gate (r = [10, 0, 0] m, v = [-0.75, 0, 0] m/s, UEN) and hands the updated
+reference trajectory to the controller.
 """
 
+from __future__ import annotations
+
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +24,7 @@ from .trajectory import Trajectory, TrajectoryPoint
 @dataclass
 class ReplanConfig:
     """Configuration for guidance replanner."""
+
     replan_rate: float = 0.5           # Hz
     N_nodes_initial: int = 40          # Nodes for initial solve
     N_nodes_replan: int = 30           # Nodes for replans
@@ -25,17 +33,29 @@ class ReplanConfig:
     trust_region_initial: float = 1.0
     trust_region_min: float = 0.01
     virtual_control_weight: float = 1e3
-    min_time_to_go: float = 5.0        # Minimum t_go for replan [s]
+    min_time_to_go: float = 8.0        # Minimum t_go for a replan [s]
     max_time_to_go: float = 60.0       # Maximum t_go [s]
+    t_f_original: float = 42.0         # Original LCvX final time [s]
+    solver_time_limit: float = 1.0     # Solver wall-clock time limit [s]
 
 
 class GuidanceReplanner:
     """
     Guidance replanner for closed-loop operation.
 
-    Runs at low rate (e.g., 0.5 Hz) to generate updated reference trajectories
-    based on current state estimate from navigation.
+    Each call to :meth:`replan` re-solves LCvx from the given state to the
+    landing gate. The first solve uses the cold config; subsequent solves use
+    the warm config (fewer nodes and iterations). The SOCP solver has no
+    explicit initial-point input, so "warm start" means the warm solver config
+    plus keeping the previous trajectory as fallback.
+
+    If a solve fails or exceeds the solver time limit, the previous reference
+    trajectory is returned unchanged (fallback path).
     """
+
+    # Landing gate (UEN: x = Up)
+    GATE_R = np.array([10.0, 0.0, 0.0])
+    GATE_V = np.array([-0.75, 0.0, 0.0])
 
     def __init__(self, config: ReplanConfig, vehicle: VehicleConfig,
                  environment: EnvironmentConfig, guidance: GuidanceConfig):
@@ -53,6 +73,8 @@ class GuidanceReplanner:
             virtual_control_weight=config.virtual_control_weight,
             glide_slope_angle_deg=guidance.glide_slope_angle_deg,
             max_tilt_deg=guidance.max_tilt_deg,
+            max_omega_deg_s=guidance.max_omega_deg_s,
+            solver="CLARABEL", verbose=False,
         )
 
         self.replan_config = LCvX3DOFConfig(
@@ -63,101 +85,87 @@ class GuidanceReplanner:
             virtual_control_weight=config.virtual_control_weight,
             glide_slope_angle_deg=guidance.glide_slope_angle_deg,
             max_tilt_deg=guidance.max_tilt_deg,
+            max_omega_deg_s=guidance.max_omega_deg_s,
+            solver="CLARABEL", verbose=False,
         )
 
         self.current_trajectory: Trajectory | None = None
         self.last_replan_time: float = -1e9
         self.solve_count: int = 0
 
-    def should_replan(self, current_time: float, nav_state: np.ndarray) -> bool:
+    def replan(self, r: np.ndarray, v: np.ndarray, m: float,
+               t_now: float) -> dict[str, Any]:
         """
-        Determine if replanning is needed.
+        Re-solve LCvx from the given state to the landing gate.
 
         Args:
-            current_time: Current simulation time [s]
-            nav_state: Navigation state estimate [13] (6-DOF state)
+            r: Current position [m] (UEN, 3,)
+            v: Current velocity [m/s] (3,)
+            m: Current mass [kg]
+            t_now: Current simulation time [s]
 
         Returns:
-            True if replan should occur
+            Dict with:
+                success: bool - True if a new solution was found within the
+                    solver time limit
+                trajectory: Trajectory | None - new reference on success,
+                    previous reference on failure/timeout (None if none exists)
+                solve_time: float - solver wall time [s]
+                t_go: float - time-to-go used [s]
+                timed_out: bool - True if the solver exceeded the time limit
         """
-        dt_replan = 1.0 / self.config.replan_rate
-        if current_time - self.last_replan_time >= dt_replan:
-            # Check if we have enough time-to-go
-            altitude = nav_state[0]  # UEN: x is altitude
-            if altitude > 10.0:  # Don't replan very close to ground
-                return True
-        return False
+        r = np.asarray(r, dtype=float).reshape(3)
+        v = np.asarray(v, dtype=float).reshape(3)
+        m = float(m)
 
-    def estimate_time_to_go(self, nav_state: np.ndarray) -> float:
-        """
-        Estimate time-to-go based on current state.
+        # Time-to-go: original final time minus now, bounded by limits
+        t_go = float(np.clip(self.config.t_f_original - t_now,
+                             self.config.min_time_to_go,
+                             self.config.max_time_to_go))
 
-        Simple heuristic: altitude / descent_rate + margin
-        """
-        altitude = max(nav_state[0], 0.0)
-        v_down = -min(nav_state[3], -0.1)  # Downward velocity (positive)
+        # Warm start: first solve uses the cold config, later solves use the
+        # warm config (fewer nodes/iterations).
+        use_warm = self.current_trajectory is not None
+        lcvx_config = self.replan_config if use_warm else self.initial_config
 
-        if v_down < 1.0:
-            v_down = 1.0
-
-        t_go = altitude / v_down * 1.5  # Add margin
-        t_go = np.clip(t_go, self.config.min_time_to_go, self.config.max_time_to_go)
-        return float(t_go)
-
-    def replan(self, current_time: float, nav_state: np.ndarray) -> dict[str, Any]:
-        """
-        Perform replanning.
-
-        Args:
-            current_time: Current time [s]
-            nav_state: Navigation state [13] (r_I, v_I, q_IB, omega_B)
-
-        Returns:
-            Replan result dict with success, trajectory, solve_time
-        """
-        # Extract 3-DOF state from 6-DOF nav state
-        r_I = nav_state[0:3].copy()
-        v_I = nav_state[3:6].copy()
-        mass = self.estimate_mass(current_time, nav_state)
-
-        # Target: landing pad at origin, zero velocity
-        r_target = np.array([0.0, 0.0, 0.0])
-        v_target = np.array([0.0, 0.0, 0.0])
-
-        # Estimate time-to-go
-        t_go = self.estimate_time_to_go(nav_state)
-
-        # Choose config
-        is_initial = self.solve_count == 0
-        lcvx_config = self.initial_config if is_initial else self.replan_config
-
-        # Solve LCvx
+        start_time = time.perf_counter()
         result = solve_lcvx_3dof(
-            r_I, v_I, mass,
-            r_target, v_target,
+            r, v, m,
+            self.GATE_R, self.GATE_V,
             t_go,
             self.vehicle, self.environment, self.guidance,
-            lcvx_config
+            lcvx_config,
         )
+        solve_time = time.perf_counter() - start_time
 
-        if result['success']:
+        timed_out = solve_time > self.config.solver_time_limit
+        success = bool(result.get("success", False)) and not timed_out
+
+        if success:
             self.current_trajectory = Trajectory.from_lcvx_solution(result)
-            self.last_replan_time = current_time
+            self.last_replan_time = t_now
             self.solve_count += 1
+            return {
+                "success": True,
+                "trajectory": self.current_trajectory,
+                "solve_time": solve_time,
+                "t_go": t_go,
+                "timed_out": False,
+            }
 
-        return result
-
-    def estimate_mass(self, current_time: float, nav_state: np.ndarray) -> float:
-        """Estimate current mass based on time and thrust history."""
-        # Simplified: assume constant mass flow from initial
-        # In practice, this would come from navigation filter
-        mdot_est = self.vehicle.thrust_max / (self.vehicle.Isp * 9.80665)
-        mass = self.vehicle.mass_wet - mdot_est * current_time
-        return max(mass, self.vehicle.mass_dry)
+        # Failure or timeout: keep the previous reference (fallback path)
+        return {
+            "success": False,
+            "trajectory": self.current_trajectory,
+            "solve_time": solve_time,
+            "t_go": t_go,
+            "timed_out": timed_out,
+            "error": result.get("error", result.get("status", "failed")),
+        }
 
     def get_reference(self, t: float) -> TrajectoryPoint | None:
         """
-        Get reference trajectory point at time t.
+        Get reference trajectory point at absolute time t.
 
         Args:
             t: Time [s] (absolute simulation time)
@@ -168,7 +176,7 @@ class GuidanceReplanner:
         if self.current_trajectory is None:
             return None
 
-        # Trajectory time is relative to replan time
+        # Trajectory time is relative to the last replan time
         t_rel = t - self.last_replan_time
         if t_rel < 0 or t_rel > self.current_trajectory.time[-1]:
             return None

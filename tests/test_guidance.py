@@ -258,39 +258,35 @@ class TestGuidanceReplanner:
         assert replanner.current_trajectory is None
 
     def test_replanner_replan(self, configs):
-        """Test replanning."""
+        """Test replanning from a state to the gate."""
         vehicle, environment, guidance = configs
-        replan_config = ReplanConfig(replan_rate=0.5)
+        replan_config = ReplanConfig(replan_rate=0.5, t_f_original=42.0)
         replanner = GuidanceReplanner(replan_config, vehicle, environment, guidance)
 
-        # Navigation state: 2000m altitude, 300m downrange (satisfies 70° glide slope)
-        # tan(70°) ≈ 2.75, so altitude/downrange > 2.75 required
-        # 2000/300 ≈ 6.67 > 2.75 - OK
-        # 13-state: [r_I(3), v_I(3), q_I←B(4), omega_B(3)]
-        nav_state = np.zeros(13)
-        nav_state[0] = 2000.0  # altitude (UEN: x=Up)
-        nav_state[2] = -300.0  # downrange
-        nav_state[3] = -50.0  # vertical velocity (down)
-        nav_state[6] = 1.0  # Identity quaternion
+        r = np.array([2000.0, 0.0, -300.0])
+        v = np.array([-50.0, 0.0, 0.0])
+        m = 20000.0
 
-        result = replanner.replan(0.0, nav_state)
+        result = replanner.replan(r, v, m, 0.0)
         assert result['success'] is True
-        assert replanner.current_trajectory is not None
+        assert result['trajectory'] is not None
         assert replanner.solve_count == 1
+        # New reference starts at the given state
+        rp = result['trajectory'].interpolate(0.0)
+        np.testing.assert_allclose(rp.r_I, r, atol=0.01)
+        np.testing.assert_allclose(rp.v_I, v, atol=0.01)
 
     def test_replanner_get_reference(self, configs):
         """Test getting reference from replanner."""
         vehicle, environment, guidance = configs
-        replan_config = ReplanConfig(replan_rate=0.5)
+        replan_config = ReplanConfig(replan_rate=0.5, t_f_original=42.0)
         replanner = GuidanceReplanner(replan_config, vehicle, environment, guidance)
 
-        nav_state = np.zeros(13)
-        nav_state[0] = 2000.0
-        nav_state[2] = -300.0
-        nav_state[3] = -50.0
-        nav_state[6] = 1.0
+        r = np.array([2000.0, 0.0, -300.0])
+        v = np.array([-50.0, 0.0, 0.0])
+        m = 20000.0
 
-        replanner.replan(0.0, nav_state)
+        replanner.replan(r, v, m, 0.0)
         ref = replanner.get_reference(1.0)
         assert ref is not None
         assert ref.t >= 0.0
