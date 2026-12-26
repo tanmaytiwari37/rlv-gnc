@@ -106,7 +106,8 @@ class LCvX3DOF:
 
     def solve(self, r0: np.ndarray, v0: np.ndarray, m0: float,
               r_target: np.ndarray, v_target: np.ndarray,
-              t_go: float) -> dict:
+              t_go: float,
+              u0: np.ndarray | None = None) -> dict:
         """
         Solve the 3-DOF LCvx problem using thrust acceleration formulation with FOH.
 
@@ -117,6 +118,10 @@ class LCvX3DOF:
             r_target: Target position [m]
             v_target: Target velocity [m/s]
             t_go: Time-to-go [s]
+            u0: Optional fixed thrust acceleration for the first control node [m/s^2, (3,)].
+                When provided (e.g. the thrust acceleration currently commanded at re-plan
+                time), the first node is pinned to it so the new reference starts from the
+                current command and does not jump.
 
         Returns:
             Dictionary with solution: success, trajectory, controls, solve_time
@@ -153,6 +158,11 @@ class LCvX3DOF:
         # Initial conditions
         constraints.append(r[:, 0] == r0)
         constraints.append(v[:, 0] == v0)
+
+        # Pin the first control node to the currently commanded thrust
+        # acceleration (re-planning: keeps the reference continuous).
+        if u0 is not None:
+            constraints.append(u[:, 0] == np.asarray(u0, dtype=float).reshape(3))
 
         # Final conditions
         constraints.append(r[:, N] == r_target)
@@ -279,7 +289,8 @@ def solve_lcvx_3dof(r0: np.ndarray, v0: np.ndarray, m0: float,
                      r_target: np.ndarray, v_target: np.ndarray,
                      t_go: float, vehicle: VehicleConfig,
                      environment: EnvironmentConfig, guidance: GuidanceConfig,
-                     config: LCvX3DOFConfig | None = None) -> dict:
+                     config: LCvX3DOFConfig | None = None,
+                     u0: np.ndarray | None = None) -> dict:
     """
     Convenience function to solve 3-DOF LCvx problem.
 
@@ -294,6 +305,7 @@ def solve_lcvx_3dof(r0: np.ndarray, v0: np.ndarray, m0: float,
         environment: EnvironmentConfig
         guidance: GuidanceConfig
         config: Optional LCvX3DOFConfig
+        u0: Optional fixed thrust acceleration for the first control node [m/s^2, (3,)].
 
     Returns:
         Solution dictionary
@@ -305,7 +317,7 @@ def solve_lcvx_3dof(r0: np.ndarray, v0: np.ndarray, m0: float,
                                  max_tilt_deg=guidance.max_tilt_deg)
 
     solver = LCvX3DOF(config, vehicle, environment, guidance)
-    return solver.solve(r0, v0, m0, r_target, v_target, t_go)
+    return solver.solve(r0, v0, m0, r_target, v_target, t_go, u0=u0)
 
 
 if __name__ == "__main__":

@@ -494,11 +494,25 @@ def simulate_landing(
             th_cmd = np.clip(th_cmd, 0.0, 1.0)
             t_cmd += dt_c
 
-            # --- Closed-loop re-plan from the MEKF estimate (T13) ---
+            # Commanded thrust acceleration (inertial, m/s^2) at this control step:
+            # T_cmd = thrust magnitude from the normalized throttle command along the
+            # current thrust direction (body x + gimbal deflections), rotated to
+            # inertial and divided by mass. Used to pin the first LCvx node at a
+            # re-plan so the reference does not jump (T17: smooth replanning).
+            q_cmd = mekf_state.q_IB if mekf_state is not None else x[IDX_QUAT]
+            C_IB_cmd = quat_to_dcm(q_cmd)
+            T_cmd = vehicle.thrust_min + th_cmd * (vehicle.thrust_max - vehicle.thrust_min)
+            T_B_cmd = np.array([T_cmd, T_cmd * gim_cmd[0], T_cmd * gim_cmd[1]])
+            u_cmd_now = (C_IB_cmd @ T_B_cmd) / float(x[IDX_MASS])
+
+            # --- Closed-loop re-plan from the MEKF estimate (T13/T17) ---
+            # Re-plan until t_f - 10 s (was t_f - 8 s): keep a 10 s buffer to the
+            # gate so the final approach is never re-planned.
             if (replan_enabled and replanner is not None and mekf_state is not None
-                    and t >= next_replan_t and t <= float(tn[-1]) - 8.0):
+                    and t >= next_replan_t and t <= float(tn[-1]) - 10.0):
                 out = replanner.replan(
                     mekf_state.r_I, mekf_state.v_I, float(x[IDX_MASS]), t,
+                    u0_cmd=u_cmd_now,
                 )
                 replan_count += 1
                 replan_max_solve_time = max(replan_max_solve_time, float(out["solve_time"]))
@@ -517,7 +531,9 @@ def simulate_landing(
                         t_f=t + float(new_ref.t_f),
                     )
                     ctrl.set_reference_trajectory(shifted_ref)
-                    ctrl.reset_integrators()
+                    # T17: do NOT reset the outer-loop integrators at a re-plan —
+                    # the commanded thrust is pinned as the first LCvx node, so the
+                    # reference is continuous and the integrators stay valid.
                     ref = shifted_ref
                 else:
                     replan_failures += 1

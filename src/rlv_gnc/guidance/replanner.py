@@ -94,7 +94,8 @@ class GuidanceReplanner:
         self.solve_count: int = 0
 
     def replan(self, r: np.ndarray, v: np.ndarray, m: float,
-               t_now: float) -> dict[str, Any]:
+               t_now: float,
+               u0_cmd: np.ndarray | None = None) -> dict[str, Any]:
         """
         Re-solve LCvx from the given state to the landing gate.
 
@@ -103,6 +104,10 @@ class GuidanceReplanner:
             v: Current velocity [m/s] (3,)
             m: Current mass [kg]
             t_now: Current simulation time [s]
+            u0_cmd: Optional commanded thrust acceleration [m/s^2, (3,)] (inertial).
+                When provided, the first control node of the re-solved reference is
+                pinned to it, so the new reference starts from the thrust already
+                being commanded and does not jump at the re-plan instant.
 
         Returns:
             Dict with:
@@ -135,6 +140,7 @@ class GuidanceReplanner:
             t_go,
             self.vehicle, self.environment, self.guidance,
             lcvx_config,
+            u0=u0_cmd,
         )
         solve_time = time.perf_counter() - start_time
 
