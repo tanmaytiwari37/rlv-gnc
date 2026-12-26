@@ -69,6 +69,7 @@ def run_single_mc(
     seed: int,
     config_path: str | None = None,
     return_full_result: bool = False,
+    replan_period: float | None = None,
 ) -> dict[str, Any] | SimulationResult:
     """
     Run a single Monte Carlo case with given seed.
@@ -183,6 +184,7 @@ def run_single_mc(
         atmosphere_dispersions=atmosphere_dispersions,
         vehicle_dispersions=vehicle_dispersions,
         nav="mekf",
+        replan_period=replan_period,
         verbose=False  # Silence config prints in workers
     )
 

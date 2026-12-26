@@ -217,6 +217,10 @@ class CascadeController:
         """Set reference trajectory for control computation."""
         self.reference_trajectory = trajectory
 
+    def reset_integrators(self):
+        """Reset the outer-loop integral state (called when the reference is re-planned)."""
+        self.integral_pos_err[:] = 0.0
+
     def compute_control(self, current_state: np.ndarray,
                         current_time: float,
                         nav_state: np.ndarray) -> tuple[float, np.ndarray]:

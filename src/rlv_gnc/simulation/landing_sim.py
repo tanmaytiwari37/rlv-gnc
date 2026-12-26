@@ -30,6 +30,7 @@ from ..dynamics.rigid_body_6dof import (
     rigid_body_ode,
 )
 from ..guidance.lcvx_3dof import LCvX3DOF, LCvX3DOFConfig
+from ..guidance.replanner import GuidanceReplanner, ReplanConfig
 from ..guidance.trajectory import Trajectory
 from ..navigation.mekf15 import create_mekf15
 from ..navigation.sensors import SensorSuite
@@ -62,6 +63,10 @@ class SimulationResult:
     control_log: dict[str, Any] | None = None
     # Touchdown verdict with failed criteria
     verdict: dict[str, Any] | None = None
+    # Closed-loop re-planning (replan_period): number of replans, failures, max solve time [s]
+    replan_count: int = 0
+    replan_failures: int = 0
+    replan_max_solve_time: float = 0.0
 
 
 def simulate_landing(
@@ -77,6 +82,7 @@ def simulate_landing(
     nav: str = "truth",  # "truth" or "mekf"
     gnss_outage: tuple[float, float] | None = None,  # (start_time, end_time) no GNSS updates
     thrust_drop: tuple[float, float] | None = None,  # (start_time, factor) plant thrust x factor
+    replan_period: float | None = None,  # LCvx re-plan period [s] from MEKF estimate (None = disabled)
     verbose: bool = True,  # Print controller gains (disable for Monte Carlo workers)
 ) -> SimulationResult:
     """
@@ -176,6 +182,20 @@ def simulate_landing(
     )
     ctrl = CascadeController(cascade_cfg, vehicle, control_cfg, sim_cfg)
     ctrl.set_reference_trajectory(ref)
+
+    # --- Optional closed-loop re-planning (T13) ---
+    replan_enabled = replan_period is not None
+    replanner = None
+    next_replan_t = 0.0
+    replan_count = 0
+    replan_failures = 0
+    replan_max_solve_time = 0.0
+    if replan_enabled:
+        replanner = GuidanceReplanner(
+            ReplanConfig(t_f_original=float(tn[-1])),
+            vehicle, env, guidance_cfg,
+        )
+        next_replan_t = replan_period
 
     # --- MEKF Navigation Setup (when nav="mekf") ---
     mekf = None
@@ -473,6 +493,35 @@ def simulate_landing(
 
             th_cmd = np.clip(th_cmd, 0.0, 1.0)
             t_cmd += dt_c
+
+            # --- Closed-loop re-plan from the MEKF estimate (T13) ---
+            if (replan_enabled and replanner is not None and mekf_state is not None
+                    and t >= next_replan_t and t <= float(tn[-1]) - 8.0):
+                out = replanner.replan(
+                    mekf_state.r_I, mekf_state.v_I, float(x[IDX_MASS]), t,
+                )
+                replan_count += 1
+                replan_max_solve_time = max(replan_max_solve_time, float(out["solve_time"]))
+                if out["success"] and out["trajectory"] is not None:
+                    new_ref = out["trajectory"]
+                    # Shift the relative re-planned trajectory to the absolute time base
+                    shifted_ref = Trajectory(
+                        time=new_ref.time + t,
+                        position=new_ref.position,
+                        velocity=new_ref.velocity,
+                        quaternion=new_ref.quaternion,
+                        omega=new_ref.omega,
+                        thrust=new_ref.thrust,
+                        gimbal=new_ref.gimbal,
+                        mass=new_ref.mass,
+                        t_f=t + float(new_ref.t_f),
+                    )
+                    ctrl.set_reference_trajectory(shifted_ref)
+                    ctrl.reset_integrators()
+                    ref = shifted_ref
+                else:
+                    replan_failures += 1
+                next_replan_t += replan_period
 
             # Nav estimation logging at control rate (50 Hz)
             if nav == "mekf" and mekf_state is not None:
@@ -850,7 +899,10 @@ def simulate_landing(
         nav_pos_err=nav_pos_err,
         ref_log=ref_log_dict,
         control_log=control_log_dict,
-        verdict=verdict_dict
+        verdict=verdict_dict,
+        replan_count=replan_count,
+        replan_failures=replan_failures,
+        replan_max_solve_time=replan_max_solve_time,
     )
 
 
