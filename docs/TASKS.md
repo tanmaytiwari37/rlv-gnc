@@ -166,5 +166,73 @@ fails=4, max_solve_s=1.12). Without the flag, runs/mc_mekf_2.jsonl seed 0 identi
 (speed=0.85 m/s, horiz=1.18 m, tilt=0.88 deg) with replans=0, fails=0, max_solve_s=0.0. Full suite
 94 passed, 1 skipped (0 failed).
 
-## T16 [REVIEW] - Stop here
-Tell the user: "Run the Monte Carlo with --replan-period 2.0 and send Claude chat the make_figures table."
+## T16 DONE (reviewed in chat)
+
+## T17 DONE 02219b6 - Smooth replanning (no reference jumps)
+verify: seed 0 PASS. Table speed / horiz / tilt / max gimbal —
+no-replan (runs/mc_mekf_100.jsonl) | replan 2.0 (runs/mc_mekf_100_replan2.0.jsonl) | new (period 4.0):
+
+| seed | no-replan | replan 2.0 | new period 4.0 |
+|---|---|---|---|
+| 6  | 5.84 10.77 10.44 4.55 FAIL | 5.21 9.55 9.28 4.34 FAIL | 5.81 10.54 10.61 5.06 FAIL |
+| 17 | 1.89 3.65 3.24 3.30 PASS | 7.30 13.83 13.61 7.11 FAIL | 2.60 5.66 4.78 4.20 FAIL |
+| 19 | 0.85 1.05 1.35 2.37 PASS | 3.51 5.23 5.87 13.43 FAIL | 0.92 0.59 0.67 2.38 PASS |
+| 47 | 0.77 2.78 0.71 2.28 PASS | 2.15 5.41 3.96 8.73 FAIL | 0.78 0.55 0.81 6.94 PASS |
+| 66 | 3.27 8.43 7.27 4.33 FAIL | 4.23 7.58 7.92 3.72 FAIL | 8.24 14.68 14.97 6.66 FAIL |
+| 70 | 1.95 2.95 3.39 3.16 PASS | 2.07 2.20 3.65 6.92 PASS | 2.87 6.27 5.48 6.37 FAIL |
+| 93 | 3.32 5.66 5.94 3.80 FAIL | 3.78 6.76 7.06 13.59 FAIL | 1.76 3.29 3.54 5.80 PASS |
+| 95 | 17.06 34.40 30.69 11.60 FAIL | 15.67 30.62 28.35 10.36 FAIL | 13.06 26.38 25.10 9.96 FAIL |
+| 1  | 2.06 4.91 3.95 3.15 PASS | 1.89 4.73 3.86 9.26 PASS | 1.20 2.49 1.89 5.61 PASS |
+| 48 | 2.16 5.04 4.02 2.51 FAIL | 1.95 3.83 3.64 4.61 PASS | 3.42 5.27 7.02 4.25 FAIL |
+| 55 | 2.65 4.57 5.27 3.38 FAIL | 1.95 3.43 3.60 5.27 PASS | 1.90 3.70 3.69 2.80 PASS |
+| 96 | 2.51 2.95 4.12 3.58 FAIL | 1.59 0.53 1.83 7.80 FAIL | 3.81 4.56 6.31 4.05 FAIL |
+
+seed 0 (period 4.0): PASS speed=0.81 horiz=0.97 tilt=0.63 gimbal=4.98.
+
+## T18 TODO - Monte Carlo with smooth replanning + decision
+Exception to the Rules for this task: you MAY run the Monte Carlo yourself, in the BACKGROUND, checking progress
+every 2 minutes, max 30 minutes:
+  MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100 --replan-period 4.0
+  MPLBACKEND=Agg uv run python scripts/make_figures.py --input runs/mc_mekf_100_replan4.0.jsonl --out docs/figures/replan4
+Decision rule (apply it exactly, write the decision and both tables into docs/SESSION_HANDOFF.md):
+ - replanning becomes the DEFAULT (replan_period=4.0 in run_mc, demo, app) only if pass rate >= 95/100 AND
+   max-gimbal 95th percentile <= 8 deg;
+ - otherwise default stays OFF (keep the option).
+Result = the make_figures table + the decision.
+
+## T19 TODO - Final Monte Carlo with the final default
+Same background exception as T18. Run 100 runs with the final default (from T18), output runs/mc_final.jsonl
+(add an --output option to run_mc.py if needed), then:
+  MPLBACKEND=Agg uv run python scripts/make_figures.py --input runs/mc_final.jsonl --out docs/figures
+Save the printed table to docs/results_summary.md (plus date, commit hash, and whether replanning was on).
+Result = the table.
+
+## T20 TODO - Seed 95 diagnosis (DIAGNOSIS ONLY, no behaviour change)
+Seed 95 fails with or without replanning (tilt reaches the 30 deg clamp, ~16 m/s) -> it loses ATTITUDE control,
+not a guidance problem. Using run_single_mc for seed 95 and seed 0 (reference), write docs/diag_seed95.md with:
+ - its dispersion draws (mass, inertia scale, thrust scale, Isp, wind vector, dr0, dv0, att0, omega0);
+ - a 1 Hz table t=0..touchdown: tilt_ref, tilt_cmd, tilt_act, attitude error (deg), body rates (deg/s),
+   gimbal cmd and actual (deg), gimbal rate (deg/s), throttle, MEKF attitude error vs truth (deg), mode;
+ - the first time each happens: |attitude error| > 5 deg, gimbal within 0.5 deg of 15 deg, gimbal rate at its
+   20 deg/s limit, tilt clamp active, MEKF attitude error > 1 deg;
+ - same table for seed 0, and one paragraph of facts only (which event comes first). No fixes.
+Result = the list of "first time" events for seed 95 vs seed 0.
+
+## T21 TODO - Free-final-time LCvx (optional; BLOCKED if > 45 min)
+Replace the hard-coded t_go = 42 s by a golden-section search over t_f in [30, 60] s minimising fuel among
+feasible solves (initial solve only; replanning keeps using the remaining time). Print fuel vs t_f for the
+nominal case. Default: use the search only if the nominal landing still passes and seeds 0-9 are not worse
+(print before/after table); otherwise keep 42 s and leave the search behind an option.
+Result = fuel vs t_f table + before/after table + decision.
+
+## T22 TODO - Update README numbers from the final results
+Edit README.md ONLY in these places, with numbers copied from docs/results_summary.md and command output:
+the "Results at a glance" table (Monte Carlo line, NEES line, test count from the current pytest run),
+the "Monte Carlo statistics" block (paste the results_summary table, drop rows without data),
+and add one short "Replanning experiment" paragraph under "Known limits & future work" with the T18 table and
+the decision. If T21 was adopted, change "fixed flight time (42 s)" accordingly. Do not change any other text.
+verify: README renders (no broken table rows); all figure paths exist. Result = the new "Results at a glance" table.
+
+## T23 [REVIEW] - Stop here
+Tell the user: "Queue finished. Send Claude chat: the T17 table, docs/results_summary.md, docs/diag_seed95.md,
+and the T21 decision. Then push: git push."
