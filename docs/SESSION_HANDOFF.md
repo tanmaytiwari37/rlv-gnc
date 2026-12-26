@@ -192,6 +192,72 @@ write decision + both tables into docs/SESSION_HANDOFF.md.
 
 ---
 
+## Session 2026-12-26: Task Queue T18
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T18 DONE** (Monte Carlo with smooth replanning + decision): replanning stays OFF as the default.
+
+Ran `MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100 --replan-period 4.0` →
+`runs/mc_mekf_100_replan4.0.jsonl` (100/100 seeds).
+Ran `MPLBACKEND=Agg uv run python scripts/make_figures.py --input runs/mc_mekf_100_replan4.0.jsonl --out docs/figures/replan4` →
+`docs/figures/replan4/{mc_touchdown,mc_histograms,mc_nees}.png`.
+
+**Decision rule (applied exactly):** replanning becomes the DEFAULT (`replan_period=4.0` in run_mc, demo, app) only if
+pass rate ≥ 95/100 AND max-gimbal 95th percentile ≤ 8 deg; otherwise default stays OFF.
+
+**T18 results table (replan 4.0):** 93/100 passed = 93.0%.
+| Metric | Mean | 95th pct | Max | Limit |
+|---|---|---|---|---|
+| Touchdown speed [m/s] | 1.28 | 2.60 | 17.07 | 2 m/s |
+| Horizontal error [m] | 2.26 | 4.62 | 34.40 | 5 m |
+| Tilt [deg] | 1.75 | 4.81 | 30.70 | 5 deg |
+| Max gimbal [deg] | 3.49 | 5.86 | 11.60 | |
+| Fuel used [kg] | 3821.18 | 3918.20 | 3933.35 | |
+| Mean NEES [-] | 8.96 | 11.69 | 13.84 | |
+Failed seeds: 6, 17, 55, 66, 93, 95, 96.
+
+**No-replan comparison table (runs/mc_mekf_100.jsonl):** 92/100 passed = 92.0%.
+| Metric | Mean | 95th pct | Max | Limit |
+|---|---|---|---|---|
+| Touchdown speed [m/s] | 1.27 | 2.52 | 17.06 | 2 m/s |
+| Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 m |
+| Tilt [deg] | 1.74 | 4.18 | 30.69 | 5 deg |
+| Max gimbal [deg] | 2.92 | 4.07 | 11.60 | |
+Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96.
+
+**Decision:** Pass rate 93.0% < 95% required → rule NOT met (gimbal 5.86 ≤ 8 deg passes, but pass rate fails).
+**Replanning stays OFF as the default** (replan_period=None in run_mc, demo, app). The `--replan-period` option remains available.
+
+### Next TODO
+
+**T19 DONE** — Final Monte Carlo with default OFF (commit pending).
+
+Ran `MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100` → `runs/mc_final.jsonl` (100/100 seeds).
+Ran `MPLBACKEND=Agg uv run python scripts/make_figures.py --input runs/mc_final.jsonl --out docs/figures` →
+`docs/figures/{mc_touchdown,mc_histograms,mc_nees}.png`.
+Wrote `docs/results_summary.md` (date 2026-12-26, commit 2ed5c2a, replanning OFF).
+
+**T19 results table:** 92/100 passed = 92.0%.
+| Metric | Mean | 95th pct | Max | Limit |
+|---|---|---|---|---|
+| Touchdown speed [m/s] | 1.27 | 2.51 | 17.07 | 2 m/s |
+| Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 m |
+| Tilt [deg] | 1.73 | 4.17 | 30.70 | 5 deg |
+| Max gimbal [deg] | 2.92 | 4.07 | 11.60 | |
+| Fuel used [kg] | 3821.01 | 3918.21 | 3928.06 | |
+| Mean NEES [-] | 9.00 | 12.01 | 13.64 | |
+Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96.
+
+**T20 DONE** — docs/diag_seed95.md written (diagnosis only, no behaviour change).
+**T21 TODO** - Free-final-time LCvx (optional; BLOCKED if > 45 min).
+**T22 TODO** - Update README numbers from docs/results_summary.md.
+**T23 [REVIEW]** - Stop; tell user what to send to chat + `git push`.
+
+---
+
 ## 6. How to Run
 
 ```bash

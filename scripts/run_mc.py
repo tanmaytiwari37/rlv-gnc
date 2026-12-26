@@ -279,6 +279,21 @@ def run_single_mc(
             return val.item()
         return val
 
+    # Dispersion draws (read-only exposure for diagnostics, e.g. T20 seed-95 diagnosis)
+    dr0 = float(np.linalg.norm(pos_disp))
+    dv0 = float(np.linalg.norm(vel_disp))
+    att0 = float(np.linalg.norm(att_disp_deg))
+    omega0 = float(np.linalg.norm(omega_disp_deg))
+    dispersions = {
+        "dr0": dr0, "dv0": dv0, "att0_deg": att0, "omega0_deg_s": omega0,
+        "pos_disp": pos_disp.tolist(), "vel_disp": vel_disp.tolist(),
+        "att_disp_deg": att_disp_deg.tolist(), "mass_disp_kg": float(mass_disp),
+        "omega_disp_deg_s": omega_disp_deg.tolist(),
+        "rho_scale": float(rho_scale), "wind_scale": wind_scale.tolist(),
+        "thrust_scale": float(thrust_scale), "isp_scale": float(isp_scale),
+        "inertia_scale": float(inertia_scale),
+    }
+
     metrics = {
         "seed": to_python(seed),
         "passed": to_python(result.passed),
@@ -303,7 +318,8 @@ def run_single_mc(
         "max_solve_s": to_python(result.replan_max_solve_time),
         "wall_time": to_python(wall_time),
         "lcvx_status": result.lcvx_status,
-        "lcvx_tf": to_python(result.lcvx_tf)
+        "lcvx_tf": to_python(result.lcvx_tf),
+        "dispersions": dispersions,
     }
 
     if return_full_result:
@@ -408,6 +424,8 @@ def main():
                         help="Path to vehicle config YAML (default: use built-in)")
     parser.add_argument("--output-dir", type=str, default="runs",
                         help="Output directory for results (default: runs)")
+    parser.add_argument("--output", type=str, default=None,
+                        help="Explicit output JSONL file path (overrides default mc_mekf_<N>[_replan<P>].jsonl)")
     parser.add_argument("--replan-period", type=float, default=None,
                         help="LCvx re-plan period [s] from the MEKF estimate (None = disabled, current behaviour)")
     args = parser.parse_args()
@@ -417,7 +435,10 @@ def main():
     output_dir = Path(args.output_dir)
     output_dir.mkdir(exist_ok=True)
 
-    if args.replan_period is not None:
+    if args.output is not None:
+        output_file = Path(args.output)
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+    elif args.replan_period is not None:
         output_file = output_dir / f"mc_mekf_{n_runs}_replan{args.replan_period}.jsonl"
     else:
         output_file = output_dir / f"mc_mekf_{n_runs}.jsonl"

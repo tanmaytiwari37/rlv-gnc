@@ -271,6 +271,9 @@ def simulate_landing(
     ctrl_log_throttle = []
     ctrl_log_thrust_kN = []
     ctrl_log_gimbal_deg = []
+    ctrl_log_gimbal_act_deg = []
+    ctrl_log_gimbal_rate_deg_s = []
+    ctrl_log_tilt_ref = []
     ctrl_log_tilt_cmd = []
     ctrl_log_tilt_act = []
     ctrl_log_mode = []
@@ -282,6 +285,8 @@ def simulate_landing(
 
     # Track previous omega for omega_dot_meas
     omega_prev = x[IDX_OMEGA].copy()
+    # Track previous gimbal actual for gimbal rate
+    prev_gim_act = None
 
     # --- MEKF Navigation Setup (when nav="mekf") ---
     if nav == "mekf":
@@ -590,9 +595,23 @@ def simulate_landing(
                 tilt_act_val = np.degrees(np.arccos(np.clip(d_act[0], -1, 1)))
 
                 ctrl_log_t.append(t)
+                # tilt_ref = tilt of the reference trajectory at this time
+                C_ref = quat_to_dcm(rp.q_IB)
+                d_ref = C_ref[:, 0]
+                tilt_ref_val = np.degrees(np.arccos(np.clip(d_ref[0], -1, 1)))
                 ctrl_log_throttle.append(th_cmd)
                 ctrl_log_thrust_kN.append(th_act / 1000.0)
                 ctrl_log_gimbal_deg.append(np.degrees(gim_cmd).copy())
+                # Gimbal actual (actuator output) and rate (read-only exposure for diagnostics)
+                gim_act_deg = np.degrees(gim_act)
+                ctrl_log_gimbal_act_deg.append(gim_act_deg.copy())
+                if prev_gim_act is not None:
+                    gimbal_rate = np.degrees((gim_act - prev_gim_act) / dt_c)
+                else:
+                    gimbal_rate = np.zeros(3)
+                ctrl_log_gimbal_rate_deg_s.append(gimbal_rate.copy())
+                prev_gim_act = gim_act.copy()
+                ctrl_log_tilt_ref.append(tilt_ref_val)
                 ctrl_log_tilt_cmd.append(tilt_cmd_val)
                 ctrl_log_tilt_act.append(tilt_act_val)
                 ctrl_log_mode.append(mode)
@@ -872,6 +891,9 @@ def simulate_landing(
             'throttle_cmd': np.array(ctrl_log_throttle),
             'thrust_kN': np.array(ctrl_log_thrust_kN),
             'gimbal_deg': np.array(ctrl_log_gimbal_deg),
+            'gimbal_act_deg': np.array(ctrl_log_gimbal_act_deg),
+            'gimbal_rate_deg_s': np.array(ctrl_log_gimbal_rate_deg_s),
+            'tilt_ref': np.array(ctrl_log_tilt_ref),
             'tilt_cmd': np.array(ctrl_log_tilt_cmd),
             'tilt_act': np.array(ctrl_log_tilt_act),
             'mode': np.array(ctrl_log_mode),
