@@ -20,7 +20,7 @@ on a 5 m pad at under 2 m/s — using only noisy sensors, with wind, engine and 
 | Navigation filter consistency (MEKF, 15 states) | NEES **14.25** vs 15 expected (10 runs); **9.0** vs 9 over 100 dispersed runs |
 | GNSS outage 20–35 s (IMU + radar only) | **PASS** — position error grows to 9.5 m, recovers after GNSS returns |
 | Unmodelled thrust loss −10 % at t = 15 s | **PASS** — 1.74 m/s (was 8.9 m/s before the vertical-channel redesign) |
-| Test suite | 112 tests, CI on every push |
+| Test suite | 94 passed, 1 skipped, 0 failed; CI on every push |
 
 <!-- After `python scripts/make_figures.py`, paste its printed table here -->
 ### Monte Carlo statistics
@@ -29,11 +29,11 @@ on a 5 m pad at under 2 m/s — using only noisy sensors, with wind, engine and 
 
 | Metric | Mean | 95th pct | Max | Limit |
 |---|---|---|---|---|
-| Touchdown speed [m/s] | 1.27 | 2.52 | 17.06 | 2 |
+| Touchdown speed [m/s] | 1.27 | 2.51 | 17.07 | 2 |
 | Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 |
-| Tilt [deg] | 1.74 | 4.18 | 30.69 | 5 |
+| Tilt [deg] | 1.73 | 4.17 | 30.70 | 5 |
 | Max gimbal [deg] | 2.92 | 4.07 | 11.60 | 15 |
-| Mean NEES (pos, vel, att) [-] | 9.00 | 12.00 | 13.65 | 9 expected |
+| Mean NEES (pos, vel, att) [-] | 9.00 | 12.01 | 13.64 | 9 expected |
 
 ![Monte Carlo touchdown](docs/figures/mc_touchdown.png)
 ![Touchdown statistics](docs/figures/mc_histograms.png)
@@ -147,6 +147,10 @@ Honest status at release:
   a nonlinear saturation effect not yet explained.
 - The vertical channel bandwidth sits exactly at its design bound (1/10 of the throttle time constant).
 - 6-DOF successive convexification (SCvx) guidance: planned stretch goal.
+
+### Replanning experiment (T18/T19)
+
+In-flight re-planning was tested with `--replan-period 4.0 s` over 100 Monte Carlo seeds (T18). Result: 93/100 pass (93.0%), max gimbal 95th pct 5.86 deg (≤8 deg ✓), but pass rate below the 95% threshold required to make it the default. Failed seeds: 6, 17, 55, 66, 93, 95, 96. The final default Monte Carlo (T19, replanning OFF) also gives 92/100 pass — essentially the same. **Decision: replanning stays OFF**; the `--replan-period` option remains available. Root cause of the remaining failures (seeds 1, 6, 48, 55, 66, 93, 95, 96) is attitude-control saturation (gimbal 15°, tilt 30° clamps) under large initial dispersions, not the guidance reference — see `docs/diag_seed95.md`.
 
 ---
 
