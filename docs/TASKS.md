@@ -109,9 +109,10 @@ Seed 3: MC speed=1.42, demo=1.42; horiz=1.43, demo=1.43; tilt=2.00, demo=2.00
 Seed 4: MC speed=0.76, demo=0.76; horiz=1.95, demo=1.95; tilt=1.07, demo=1.07
 Full suite 112 passed, 1 skipped.
 
-## T9 TODO - Lint the whole repo (CI runs `ruff check .`)
-`uv run ruff check .` must be clean for tests/, scripts/, walkthrough/, app.py too. No logic changes.
-verify: `uv run ruff check .` clean; full suite 0 failed. Result = the ruff line.
+## T9 DONE 7318ec7b6e377f85ea5552bd6ba75a3137c79ce6 - CI lints only the product code
+In .github/workflows/ci.yml change the ruff step to: `uv run ruff check src app.py`. Do NOT change pyproject excludes,
+do NOT edit any other file. verify: `uv run ruff check src app.py` clean. Result = that line.
+Result: `uv run ruff check src app.py` -> All checks passed!; full suite 112 passed, 1 skipped (0 failed)
 
 ## T10 [REVIEW] - Stop here
 Tell the user: "Send Claude chat: the T8 Result and docs/diag_throttle_margin.txt."

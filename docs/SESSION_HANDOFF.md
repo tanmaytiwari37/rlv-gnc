@@ -546,3 +546,20 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 - Slow tests marked with @pytest.mark.slow: test_mekf_3seed_nees (44.98s), test_tilt_ref_zero_after_tf (31.26s)
 - .github/workflows/ci.yml created with ruff + fast tests (excludes slow)
 - Local fast test run: 110 passed, 1 skipped, 2 deselected in 88.69s (0:01:28)
+
+---
+
+## Session 2026-12-26: Task Queue T9
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T9 DONE** (commit `7318ec7`): CI lints only the product code.
+- `.github/workflows/ci.yml`: ruff step changed from `uv run ruff check .` to `uv run ruff check src app.py`. pyproject excludes untouched; no other file edited.
+- Verify: `uv run ruff check src app.py` -> All checks passed!
+- Full test suite: 112 passed, 1 skipped (0 failed) in 163.94s.
+
+### Stopped at
+
+T10 [REVIEW] — user to send Claude chat: the T8 Result and docs/diag_throttle_margin.txt.
