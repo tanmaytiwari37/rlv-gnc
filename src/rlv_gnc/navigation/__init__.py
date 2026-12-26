@@ -1,17 +1,5 @@
 """
 RLV GNC Navigation Module
 
-Multiplicative Extended Kalman Filter (MEKF) for state estimation.
+15-state MEKF (see mekf15.py) and sensor models (see sensors.py).
 """
-
-from .mekf import (
-    MEKF,
-    MEKFConfig,
-    MEKFState,
-)
-
-__all__ = [
-    "MEKF",
-    "MEKFConfig",
-    "MEKFState",
-]

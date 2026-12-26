@@ -1,7 +1,7 @@
 """
 RLV GNC Simulation Module
 
-Multi-rate scheduler for closed-loop simulation.
+Closed-loop landing simulation (see landing_sim.py).
 """
 
 from .landing_sim import (
@@ -10,18 +10,8 @@ from .landing_sim import (
     print_detailed_log,
     simulate_landing,
 )
-from .scheduler import (
-    MultiRateScheduler,
-    SchedulerConfig,
-    SimulationLog,
-    run_closed_loop_simulation,
-)
 
 __all__ = [
-    "MultiRateScheduler",
-    "SchedulerConfig",
-    "SimulationLog",
-    "run_closed_loop_simulation",
     "simulate_landing",
     "SimulationResult",
     "print_1hz_table",
