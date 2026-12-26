@@ -622,6 +622,41 @@ diag_replan_offline.py output (all succeed, each < 1.0 s, start error < 0.01 m):
 Full test suite: 94 passed, 1 skipped, 0 failed (157.24s).
 `uv run ruff check src app.py`: All checks passed!
 
+## Session 2026-12-26: Task Queue T13
+
+**Date:** 2026-12-26
+
+### Tasks Completed This Session
+
+**T13 DONE** (commit `2ad8678`): Replanning part 2 — closed loop.
+
+- `src/rlv_gnc/simulation/landing_sim.py`: added `replan_period` option to `simulate_landing` (default None =
+  current behaviour). Every `replan_period` until `t_f - 8 s`, call `replan()` from the MEKF estimate, switch the
+  controller to the new reference, reset the outer-loop integrators (`cascade.reset_integrators()`), and log
+  `replan_count` / `replan_failures` / `replan_max_solve_time` into `SimulationResult`.
+- `src/rlv_gnc/control/cascade.py`: `reset_integrators()` zeros `integral_pos_err` (added in T12 commit).
+- `scripts/run_mc.py`: `run_single_mc(...)` accepts `replan_period` and passes it to `simulate_landing`.
+- `walkthrough/diagnostics/diag_replan_closedloop.py` (NEW): seed 0 PASS check + BEFORE/AFTER table for
+  seeds 1, 6, 48, 55, 66, 93, 95, 96.
+
+### Verify results
+
+Seed 0 with `replan_period=2.0 s`: PASS — speed=0.83 m/s, horiz=1.22 m, tilt=0.99 deg; replans=16, fails=2,
+max solve=0.725 s. BEFORE vs AFTER (speed / horiz / tilt):
+
+| seed | before (no replan) | after (replan 2.0 s) | replans | fails | max solve [s] |
+| 1 | FAIL 2.06 / 4.91 / 3.95 | PASS 1.89 / 4.73 / 3.86 | 16 | 1 | 0.750 |
+| 6 | FAIL 5.83 / 10.77 / 10.44 | FAIL 5.21 / 9.55 / 9.28 | 16 | 2 | 0.861 |
+| 48 | FAIL 2.16 / 5.04 / 4.02 | PASS 1.95 / 3.83 / 3.64 | 16 | 2 | 0.729 |
+| 55 | FAIL 2.65 / 4.57 / 5.27 | PASS 1.95 / 3.43 / 3.60 | 16 | 1 | 0.723 |
+| 66 | FAIL 3.28 / 8.44 / 7.29 | FAIL 4.23 / 7.58 / 7.92 | 16 | 1 | 0.665 |
+| 93 | FAIL 3.32 / 5.66 / 5.94 | FAIL 3.78 / 6.76 / 7.06 | 16 | 1 | 0.722 |
+| 95 | FAIL 17.07 / 34.40 / 30.70 | FAIL 16.47 / 32.28 / 29.54 | 16 | 1 | 0.715 |
+| 96 | FAIL 2.50 / 2.94 / 4.11 | FAIL 2.79 / 2.22 / 4.21 | 16 | 1 | 0.694 |
+
+All solver times < 1.0 s limit. Full test suite: 94 passed, 1 skipped, 0 failed (165.84s).
+`uv run ruff check src app.py`: All checks passed!
+
 ### Next TODO
 
-**T13 TODO** - Replanning part 2: closed loop — add `replan_period` option to `simulate_landing`.
+**T14 [REVIEW]** - Stop here. Tell the user: "Send Claude chat the T12 and T13 Result tables."
