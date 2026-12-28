@@ -3,7 +3,7 @@
 Render the demo images for the README.
 
 - docs/figures/demo_seed0.png  - seed 0 (PASS), last animation frame, 1500x880
-- docs/figures/demo_seed95.png - seed 95 (FAIL), last animation frame, 1500x880
+- docs/figures/demo_seed95.png - seed 95 (hardest case), last animation frame, 1500x880
 - docs/figures/demo.gif        - seed 0, every 2nd animation frame, 6 fps, < 8 MB
 
 Each run uses run_single_mc (the exact same code path as scripts/demo.py) with

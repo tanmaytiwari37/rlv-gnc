@@ -70,10 +70,11 @@ p \in \frac{\hat p + \frac{z^2}{2M} \pm z\sqrt{\frac{\hat p(1-\hat p)}{M} + \fra
 </p>
 <p align="center"><img src="docs/figures/mc_histograms.png" width="97%" alt="Touchdown histograms"></p>
 
-<p align="center"><img src="docs/figures/demo_seed0.png" width="48%" alt="Seed 0: PASS">
-<img src="docs/figures/before_roll_fix/demo_seed95.png" width="48%" alt="Seed 95 before the roll fix: FAIL"></p>
-<p align="center"><i>Left: a nominal landing (seed 0). Right: seed 95 <b>before the roll fix</b>: after the gate the tilt
-command climbs to the 30° clamp (17 m/s at touchdown). With the fix it lands at 0.96 m/s, 1.33 m, 0.16°.</i></p>
+<p align="center"><img src="docs/figures/demo_seed0.png" width="70%" alt="Seed 0: nominal landing"></p>
+<p align="center"><img src="docs/figures/before_roll_fix/demo_seed95.png" width="48%" alt="Seed 95 before the roll fix: FAIL">
+<img src="docs/figures/demo_seed95.png" width="48%" alt="Seed 95 after the roll fix: PASS"></p>
+<p align="center"><i>Seed 95, the largest initial roll rate. Left: before the roll fix, the tilt command climbs to the
+30° clamp after the gate (17 m/s at touchdown). Right: with the tilt-only attitude it lands at 0.96 m/s, 1.33 m, 0.16°.</i></p>
 
 ### The roll bug: from 92/100 to 100/100
 
