@@ -28,6 +28,7 @@ import numpy as np
 from ..core.config import ControlConfig, SimConfig, VehicleConfig
 from ..core.quaternion import (
     quat_between_vectors,
+    quat_mul,
     quat_to_dcm,
 )
 from ..dynamics.rigid_body_6dof import (
@@ -70,6 +71,12 @@ class CascadeConfig:
 
     # Max tilt angle from guidance (deg) - clamp q_des to this
     max_tilt_deg: float = 30.0
+
+    # Tilt-only (reduced-attitude) desired attitude. A single gimballed engine produces no roll torque, so the
+    # vehicle's roll is uncontrolled. True: q_des keeps the CURRENT roll and only re-points the body x-axis
+    # (roll error = 0, pitch/yaw errors about the actual body axes). False: legacy q_des with zero roll, whose
+    # roll error grows with any initial roll rate and rotates the pitch/yaw errors into the wrong gimbal axes.
+    tilt_only_attitude: bool = True
 
     # Terminal descent configuration
     terminal_altitude: float = 5.0   # m: switch to terminal mode below this altitude
@@ -547,6 +554,10 @@ class CascadeController:
         q_curr = nav_state[IDX_QUAT]
         omega_curr = nav_state[IDX_OMEGA]
 
+        if self.config.tilt_only_attitude:
+            q_des = tilt_only_q_des(q_curr, quat_to_dcm(q_des)[:, 0])
+            self.last_q_des = q_des.copy()
+
         # Attitude error: q_err = q_curr^-1 * q_des (error in body frame)
         q_curr_conj = np.array([q_curr[0], -q_curr[1], -q_curr[2], -q_curr[3]])
         w1, x1, y1, z1 = q_curr_conj
@@ -736,3 +747,22 @@ def solve_riccati_backward(A_seq: list[np.ndarray], B_seq: list[np.ndarray],
 
     gains.reverse()
     return gains
+
+
+def tilt_only_q_des(q_curr: np.ndarray, d_I: np.ndarray) -> np.ndarray:
+    """Desired attitude that points body x along d_I while keeping the current roll.
+
+    With d_B = C_IB(q_curr)^T d_I (desired thrust direction in body axes) and q_min the minimal rotation
+    taking e1 to d_B (its axis is perpendicular to e1):
+
+        q_des = q_curr (x) q_min(e1 -> d_B)   =>   delta_theta = 2 vec(q_curr^* (x) q_des) = [0, th_y, th_z].
+
+    The roll component of the attitude error is zero by construction, which is required for a single
+    gimballed engine (no roll torque), and the pitch/yaw errors are expressed about the actual body axes.
+    Body x of q_des equals d_I, so the tilt clamp applied to d_I beforehand is unchanged.
+    """
+    C_IB = quat_to_dcm(q_curr)
+    d_B = C_IB.T @ (d_I / np.linalg.norm(d_I))
+    q_min = quat_between_vectors(np.array([1.0, 0.0, 0.0]), d_B)
+    q = quat_mul(q_curr, q_min)
+    return q / np.linalg.norm(q)

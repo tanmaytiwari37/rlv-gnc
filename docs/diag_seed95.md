@@ -188,3 +188,38 @@ Seed 95: |att err| > 5 deg: t=3.0 s  |  gimbal within 0.5 deg of 15 deg: t=n/a s
 
 Interpretation (facts only): for seed 95 the attitude-tracking error exceeds 5 deg at t=3.0 s (very early) and then grows monotonically to ~79 deg by touchdown, while the MEKF attitude error stays small (<= 1 deg) until after gate (t_f = 42 s). Gimbal demand stays within the 15 deg clamp (max cmd 12.27 deg) and the tilt command stays below the 30 deg clamp (max cmd 26.73 deg), yet the actual vehicle tilt reaches 30.40 deg at touchdown -- i.e. the vehicle diverges from its attitude command rather than the command saturating at a clamp. Gimbal rate touches the 20 deg/s limit at t=5.0 s. Seed 0 (reference) shows bounded attitude error until post-gate (|att err| > 5 deg first at t=47.0 s, after t_f) and lands successfully. Together these facts indicate seed 95 loses ATTITUDE control (the vehicle cannot track its attitude command) rather than a guidance or navigation problem.
 
+---
+
+## Addendum (2026-12-28): root cause found and fixed
+
+**The interpretation above ("loses attitude control") was incomplete.** The attitude error that grows to ~79° is
+almost entirely **roll** about the nose, and roll is not controllable with a single gimballed engine.
+
+1. The initial body-rate dispersion of seed 95 has a roll component of **+1.73 deg/s** (3.5 σ for 0.5 deg/s), the
+   largest of all 100 seeds. With no roll torque it persists: ~92° of roll by touchdown (53 s).
+2. The controller built its desired attitude as `quat_between_vectors(e1, d_I)`, i.e. with **zero roll**. Its attitude
+   error therefore contained the growing roll angle, and the pitch/yaw errors were expressed in body axes that had
+   rolled away (at 90° roll, pitch and yaw are swapped).
+3. Before the gate the corrections are small and the vehicle gets by; after the gate the terminal mode needs real
+   lateral corrections, they go into the wrong gimbal axis, and the tilt command climbs to the 30° clamp
+   (docs/figures/before_roll_fix/demo_seed95.png).
+
+**Evidence across all 100 seeds** (roll-rate draws reproduced from the `run_mc.py` random sequence, no simulation):
+
+| Initial roll rate | Seeds | Failed |
+|---|---:|---:|
+| \|ω_x\| > 0.8 deg/s | 10 | 7 |
+| 0.6 – 0.8 deg/s | 8 | 1 |
+| \|ω_x\| < 0.6 deg/s | 82 | **0** |
+
+All 8 failed seeds were among the 13 largest roll rates (mean \|ω_x\|: failed 1.15 deg/s, passed 0.29 deg/s).
+
+**Fix** (`control/cascade.py`, `tilt_only_q_des`): keep the current roll and only re-point the body x-axis,
+
+    d_B = C_IB(q)^T d_I,   q_des = q (x) q_min(e1 -> d_B)   =>   delta_theta = [0, theta_y, theta_z]
+
+so the roll error is zero by construction and pitch/yaw errors are about the actual body axes. Body x of q_des equals
+d_I, so the tilt clamp and guidance are unchanged.
+
+**Result:** seed 95: 17.07 m/s / 34.40 m / 30.69 deg → **0.96 m/s / 1.33 m / 0.16 deg**; all 8 former failures pass;
+Monte Carlo **92/100 → 100/100** (docs/results_summary.md). Regression tests: tests/test_tilt_only_attitude.py.

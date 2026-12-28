@@ -33,33 +33,35 @@ engine to land.
 
 | | Result | Requirement |
 |---|---|---|
-| **Nominal landing** (MEKF navigation) | **0.76 m/s**, 0.15 m from centre, 0.71° tilt | < 2 m/s, < 5 m, < 5° |
-| **Monte Carlo**, 100 runs, MEKF + physical dispersions | **92 / 100** pass (95 % CI: 85.0 – 95.9 %) | — |
+| **Nominal landing** | **0.76 m/s**, 0.15 m from centre, 0.71° tilt (true state); 0.91 m/s, 0.84 m, 0.57° with MEKF navigation | < 2 m/s, < 5 m, < 5° |
+| **Monte Carlo**, 100 runs, MEKF + physical dispersions | **100 / 100** pass (95 % CI: 96.3 – 100 %) · worst case 1.44 m/s, 3.27 m, 1.85° | — |
 | **Filter consistency**, offline, 10 runs | NEES **14.25** (15 expected, χ² band 11.80 – 18.58) | inside band |
 | **Filter consistency**, 100 dispersed closed-loop runs | mean NEES **9.00** (9 expected: position, velocity, attitude) | ≈ dof |
-| **GNSS outage** 20 – 35 s (IMU + radar only) | **PASS**: nav error grows to 9.5 m, recovers when GNSS returns | land |
+| **GNSS outage** 20 – 35 s (IMU + radar only) | **PASS**: nav error grows to 9.4 m (3σ bound 16.5 m), recovers when GNSS returns | land |
 | **Unmodelled thrust loss** −10 % at t = 15 s | **PASS**: 1.74 m/s (8.9 m/s before the vertical-channel redesign) | land |
-| **Tests** | 94 passed, 1 skipped (planned SCvx) · CI on every push | 0 failed |
+| **Tests** | 98 passed, 1 skipped (planned SCvx) · CI on every push | 0 failed |
 
 Full Monte Carlo summary: [docs/results_summary.md](docs/results_summary.md).
 
 ### Monte Carlo statistics
 
-Default configuration (single guidance solve, no in-flight replanning). Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96.
+Default configuration: single guidance solve, no in-flight replanning, MEKF navigation, all dispersions on.
 
 | Metric | Mean | 95th pct | Max | Limit |
 |---|---:|---:|---:|---:|
-| Touchdown speed [m/s] | 1.27 | 2.52 | 17.06 | 2 |
-| Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 |
-| Tilt at touchdown [deg] | 1.74 | 4.18 | 30.69 | 5 |
-| Max gimbal deflection [deg] | 2.92 | 4.07 | 11.60 | 15 |
-| Mean NEES (pos, vel, att) [-] | 9.00 | 12.00 | 13.65 | 9 expected |
+| Touchdown speed [m/s] | 0.88 | 1.03 | 1.44 | 2 |
+| Horizontal error [m] | 1.52 | 2.58 | 3.27 | 5 |
+| Tilt at touchdown [deg] | 0.81 | 1.51 | 1.85 | 5 |
+| Max gimbal deflection [deg] | 2.75 | 3.61 | 4.50 | 15 |
+| Fuel used (flown) [kg] | 3823 | 3919 | 3929 | — |
+| Mean NEES (pos, vel, att) [-] | 9.00 | 12.06 | 13.63 | 9 expected |
 
-The 95 % interval on the success rate is the Wilson interval for k = 92 successes in M = 100 runs:
+The 95 % interval on the success rate is the Wilson interval for k = 100 successes in M = 100 runs
+(rule of three: failure rate ≤ 3 % at 95 % confidence):
 
 ```math
 p \in \frac{\hat p + \frac{z^2}{2M} \pm z\sqrt{\frac{\hat p(1-\hat p)}{M} + \frac{z^2}{4M^2}}}{1 + \frac{z^2}{M}}
-= [\,0.850,\ 0.959\,], \qquad \hat p = 0.92,\ z = 1.96
+= [\,0.963,\ 1.000\,], \qquad \hat p = 1.00,\ z = 1.96
 ```
 
 <p align="center">
@@ -69,17 +71,38 @@ p \in \frac{\hat p + \frac{z^2}{2M} \pm z\sqrt{\frac{\hat p(1-\hat p)}{M} + \fra
 <p align="center"><img src="docs/figures/mc_histograms.png" width="97%" alt="Touchdown histograms"></p>
 
 <p align="center"><img src="docs/figures/demo_seed0.png" width="48%" alt="Seed 0: PASS">
-<img src="docs/figures/demo_seed95.png" width="48%" alt="Seed 95: FAIL"></p>
-<p align="center"><i>Left: a nominal landing (seed 0). Right: the worst Monte Carlo case (seed 95), which loses attitude control.</i></p>
+<img src="docs/figures/before_roll_fix/demo_seed95.png" width="48%" alt="Seed 95 before the roll fix: FAIL"></p>
+<p align="center"><i>Left: a nominal landing (seed 0). Right: seed 95 <b>before the roll fix</b>: after the gate the tilt
+command climbs to the 30° clamp (17 m/s at touchdown). With the fix it lands at 0.96 m/s, 1.33 m, 0.16°.</i></p>
+
+### The roll bug: from 92/100 to 100/100
+
+The first full Monte Carlo landed **92/100**. The 8 failures looked unrelated until the dispersion draws were
+compared: **every failed seed was among the 13 largest initial roll rates**, and none of the 82 seeds below 0.6°/s failed.
+
+| Initial roll rate (absolute) | Seeds | Failed before fix | Failed after fix |
+|---|---:|---:|---:|
+| > 0.8 °/s | 10 | 7 | 0 |
+| 0.6 – 0.8 °/s | 8 | 1 | 0 |
+| < 0.6 °/s | 82 | 0 | 0 |
+
+A single gimballed engine produces **no roll torque**, so an initial roll rate never decays (seed 95: +1.73°/s, about
+92° of roll by touchdown). The controller built its desired attitude with **zero roll**, so its attitude error
+contained the growing roll angle and the pitch/yaw corrections went into body axes that had rolled away; at 90° pitch
+and yaw are swapped. The fix controls only what the engine can control, the **tilt**, and keeps the current roll
+(see [Control](#control--cascaded-loops)). Before/after figures: `docs/figures/before_roll_fix/`.
 
 ### Design experiments
 
+Replanning and free final time were measured **before** the roll fix; their trade-offs should be re-evaluated with it.
+
 | Experiment | Outcome | Decision |
 |---|---|---|
+| **Tilt-only desired attitude** (keep current roll, re-point body x only) | Monte Carlo **92/100 → 100/100**; all 8 former failures pass with large margins | **adopted (default)** |
 | **Replanning every 2 s** from the MEKF estimate (LCvx re-solve, integrator reset) | 92/100, different failures; max gimbal doubles (mean 6.3°, 95th pct 13.4°) because the reference jumps at each replan | rejected |
 | **Smooth replanning every 4 s** (first node = current thrust, no integrator reset) | gimbal spikes removed (worst 10°, others ≤ 7°); 5/12 of the hardest seeds pass vs 4/12; below the ≥ 95/100 adoption rule | option, off by default |
 | **Free final time** (golden-section search on t_f ∈ [30, 60] s) | fuel falls monotonically with t_f: **−672 kg (−22.7 %)** at 30 s vs 42 s, but the more aggressive burn loses a landing (seeds 0 – 9: 8/10 → 7/10) | t_f = 42 s kept: **fuel vs robustness trade-off** |
-| **Throttle-margin hypothesis** for the failures | throttle never clips and the reference never nears T_min / T_max; failed and passed runs have similar dispersions | rejected |
+| **Throttle-margin hypothesis** for the failures | throttle never clips and the reference never nears T_min / T_max | rejected (the cause was roll) |
 
 ---
 
@@ -313,6 +336,18 @@ the horizontal bandwidth. This analysis set ω = 0.1:
 |---|---:|---:|---:|---:|
 | max Re(λ) | −0.069 | −0.068 | −0.002 | **+0.052** (unstable) |
 
+**Tilt-only desired attitude.** A single gimballed engine cannot produce roll torque, so the desired attitude must not
+ask for a roll. It keeps the vehicle's current roll and rotates the nose onto the desired thrust direction
+$`\mathbf d_{\mathcal I}`$ by the smallest possible rotation:
+```math
+\mathbf d_{\mathcal B} = C_{\mathcal I\mathcal B}(\hat q)^\top \mathbf d_{\mathcal I}, \qquad
+q_{\text{des}} = \hat q \otimes q_{\min}(\mathbf e_1 \to \mathbf d_{\mathcal B})
+\;\Rightarrow\;
+\delta\boldsymbol\theta = 2\,\mathrm{vec}\big(\hat q^{*} \otimes q_{\text{des}}\big) = [\,0,\ \theta_y,\ \theta_z\,]^\top
+```
+The axis of $`q_{\min}`$ is perpendicular to $`\mathbf e_1`$, so the roll error is zero by construction and the
+pitch/yaw errors are measured about the actual body axes for any roll angle.
+
 **Terminal mode** (below the 10 m gate): vertical-velocity PI to $`v_{td} = -0.75`$ m/s ($`k_v = 1.0,\ k_{iv} = 0.25`$),
 horizontal position hold over the pad; contact at h ≤ 0.
 
@@ -331,6 +366,7 @@ Every number in this README comes from a script in the repository.
 | MEKF with perfect sensors | 2.8 mm max position error |
 | MEKF NEES, 10 runs | 14.25 inside [11.80, 18.58]; block ratios 0.89 – 1.17 |
 | Truth-log self-consistency | a vs dv/dt RMS 5.7e-4 m/s²; ω vs dq/dt RMS 7e-9 rad/s |
+| Tilt-only attitude | roll error < 1e-12 rad for 1000 random attitudes; error size independent of roll; seed 95 lands |
 | Closed loop | nominal, GNSS outage and thrust-loss regression tests |
 | Demo / app reproduce the Monte Carlo exactly | same worker function, regression-tested |
 | CI | ruff + fast test suite on every push |
@@ -339,7 +375,7 @@ Every number in this README comes from a script in the repository.
 
 ## Debugging log
 
-The project kept a record of every significant bug with its root cause and the evidence for the fix (22 entries).
+The project kept a record of every significant bug with its root cause and the evidence for the fix (23 entries).
 A selection:
 
 | # | Symptom | Root cause | Fix |
@@ -356,21 +392,22 @@ A selection:
 | 19 | 10 % thrust loss → 8.9 m/s crash | vertical axis used the slow horizontal gains (~40 m sag) | separate fast vertical channel |
 | 20 | Fixes "verified" but Monte Carlo unchanged | the check ran a different code path | one worker for Monte Carlo, diagnostics and demo |
 | 22 | Replanning doubled gimbal demand | reference jump + integrator reset at every replan | first node = current thrust, no reset |
+| 23 | 8/100 Monte Carlo failures, seed 95 at the 30° tilt clamp | desired attitude built with zero roll; uncontrollable roll from the initial roll rate corrupted the pitch/yaw errors | tilt-only desired attitude → **100/100** |
 
-**Recurring lesson:** small *systematic* errors and duplicated code paths caused far more trouble than noise or tuning.
+**Recurring lessons:** small *systematic* errors and duplicated code paths caused far more trouble than noise or tuning,
+and the last failures were found by correlating them with the random draws, not by tuning the controller.
 
 ---
 
 ## Known limits & future work
 
-- **8 / 100 Monte Carlo runs fail.** Seven are marginal (3 – 7 m with 3 – 7° tilt at touchdown). Seed 95 loses
-  *attitude* control: the gimbal and tilt command saturate during powered descent, with or without replanning, so it is
-  not a guidance or navigation problem. Details: [docs/diag_seed95.md](docs/diag_seed95.md). Next step: saturation-aware attitude control (prioritise attitude over
-  translation when the gimbal saturates, rate-limit the tilt command).
+- **Roll is uncontrolled.** The tilt-only attitude makes the controller immune to roll, but the vehicle still spins at its
+  initial roll rate. A real booster would add RCS thrusters or grid fins for roll; that is the natural next actuator.
+- 100 runs bound the failure rate to ≤ 3 % (95 % confidence). A 500-run Monte Carlo would tighten that to ≤ 0.6 %.
 - Guidance is solved **once** with a fixed flight time (42 s); replanning and free final time exist as options (see
   *Design experiments*).
-- Horizontal bandwidth ω = 0.15 rad/s has the same linear margin as 0.10 but collapses under dispersions: a nonlinear
-  saturation effect, probably the same mechanism as seed 95.
+- Horizontal bandwidth ω = 0.15 rad/s has the same linear margin as 0.10 but collapsed under dispersions; that test
+  predates the roll fix and should be repeated.
 - The vertical-channel bandwidth sits exactly on its design bound (1/10 of the throttle time constant).
 - **Stretch goal:** 6-DOF successive convexification (SCvx) guidance.
 
@@ -385,7 +422,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 | `uv sync` | install everything |
 | `MPLBACKEND=Agg uv run pytest -q` | full test suite |
 | `uv run python scripts/demo.py --seed 0` | one landing → interactive 3-D page in the browser |
-| `uv run python scripts/demo.py --seed 95` | a failing case, to see what goes wrong |
+| `uv run python scripts/demo.py --seed 95` | the hardest case (largest initial roll rate; failed before the roll fix) |
 | `uv run streamlit run app.py` | **RLV Landing Lab**: sliders, failure cases, Monte Carlo map |
 | `MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100` | Monte Carlo (~8 min on 5 cores); `--replan-period 4.0` for replanning |
 | `MPLBACKEND=Agg uv run python scripts/make_figures.py` | figures in `docs/figures` + summary table |
