@@ -291,6 +291,37 @@ class MEKF15:
 
         return state
 
+    def radar_jacobian(self, state: MEKFState) -> np.ndarray:
+        """Analytic measurement Jacobian H_rho (1x15) for the radar altimeter.
+
+        Radar model (docs/formulas_s11.md): rho = h / c, with h = e1^T r_I
+        (altitude, x-component in UEN) and c = e1^T C_IB e1 = C_IB[0, 0] =
+        cos(tilt). Linearized about the nominal state with the error convention
+        e = x_true - x_est (q_true = q_est (x) dq(dtheta)):
+
+            H_rho = [(1/c) e1^T,  0_{1x3},  (h/c^2) e1^T C_IB [e1 x],  0_{1x3},  0_{1x3}]
+
+        Columns are ordered [dr, dv, dtheta, db_a, db_g]. Returns a zero row
+        when |c| < 1e-6 (near-90 deg tilt: radar geometry degenerate). This is
+        the same linearization used by update_radar().
+        """
+        C_hat = quat_to_dcm(state.q_IB)
+        h_hat = state.r_I[0]
+        c_hat = C_hat[0, 0]
+
+        H = np.zeros((1, 15))
+        if abs(c_hat) < 1e-6:
+            return H
+
+        e1 = np.array([1.0, 0.0, 0.0])
+        e1_cross = skew_symmetric(e1)
+
+        # Position part: (1/c) e1^T
+        H[0, self.IDX_DR] = (1.0 / c_hat) * e1
+        # Attitude part: (h/c^2) e1^T C [e1 x]
+        H[0, self.IDX_DTHETA] = (h_hat / (c_hat * c_hat)) * (e1 @ C_hat @ e1_cross)
+        return H
+
     def update_radar(self, state: MEKFState, rho_meas: float) -> MEKFState:
         """Update with radar altimeter measurement."""
         # Radar model: rho = h / c + n_rho
@@ -306,16 +337,8 @@ class MEKF15:
             # Near 90 deg tilt, radar measurement unreliable
             return state
 
-        e1 = np.array([1.0, 0.0, 0.0])
-
-        H = np.zeros((1, 15))
-        # Position part: (1/c_hat) * e1^T
-        H[0, self.IDX_DR] = (1.0 / c_hat) * e1
-
-        # Attitude part: (h_hat / c_hat^2) * e1^T C_hat [e1 x]
-        _ = C_hat @ e1  # First column of C_hat (unused)
-        e1_cross = skew_symmetric(e1)
-        H[0, self.IDX_DTHETA] = (h_hat / (c_hat * c_hat)) * (e1 @ C_hat @ e1_cross)
+        # Analytic radar Jacobian (production linearization)
+        H = self.radar_jacobian(state)
 
         # Predicted measurement
         rho_pred = h_hat / c_hat

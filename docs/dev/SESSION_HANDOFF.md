@@ -641,6 +641,47 @@ Monte Carlo failure (seed 95) showed `tilt_ref` growing from ~0.5° at gate (t=4
 1. Continue with Step 12 (SCvX 6-DOF guidance)
 
 ---
+## Session 2026-12-28: Walkthrough index, radar Jacobian test (4 small fixes then STOP)
+
+**Date:** 2026-12-28
+
+### 1. Radar Jacobian test (PASSED — max rel err 1.918e-08 < 1e-5)
+- Added `MEKF15.radar_jacobian(state)` to `src/rlv_gnc/navigation/mekf15.py` exposing the analytic H_rho used by `update_radar()` (no behavior change; refactored `update_radar` to call it). `update_radar` unchanged except it now calls `self.radar_jacobian(state)`.
+- Added `tests/test_radar_jacobian.py`: analytic H vs central finite differences (eps=1e-6) at 6 states: tilt {2,10,25} deg x {pitch, yaw} x altitude {50,1000} m. Pass if max relative error < 1e-5.
+- Result: max relative error 1.918e-08 across all 6 states → PASSES.
+- Per task rule: since PASSED, `git rm walkthrough/step_11_diag.py` (stale, superseded by step_11_mekf.py).
+
+### 2. step_09 moved to experimental
+- `git mv walkthrough/step_09_scvx_6dof.py walkthrough/experimental/step_09_scvx_6dof.py`
+- New `walkthrough/experimental/README.md`: "SCvx 6-DOF guidance: work in progress, planned stretch goal; this script is known not to converge yet."
+
+### 3. step_00_environment — left untouched
+- Ran `MPLBACKEND=Agg uv run python walkthrough/step_00_environment.py`: OVERALL FAIL/WARN.
+- The 2 FAIL lines are false alarms: `print_result` compares vs non-numeric expected ("3.11+" Python, ">= 4" CPU), so Python 3.12 / 12 cores flag FAIL although they satisfy requirements.
+- The 6 env-var WARNs (UV_PROJECT_ENVIRONMENT, NUMBA_CACHE_DIR, OMP_NUM_THREADS, ...) are by design (unset on this machine).
+- Cause is NOT a deleted module or stale path → left untouched, reported reason.
+
+### 4. walkthrough README + full status table
+- Wrote `walkthrough/README.md`: table of every `walkthrough/step_*.py` with one-line purpose and current status (each run with 120 s timeout, MPLBACKEND=Agg).
+- Statuses: step_00 FAIL/WARN (see above); step_01 PASS; step_03 PASS; step_04 PASS; step_05 PASS; step_06 PASS; step_08 PASS; step_10 PASS (speed=0.76, horiz_err=0.15, tilt=0.71); step_10b PASS (29/30=96.7%, seed 1008 FAIL expected = milestone 2); step_11_diag_EF PASS; step_11_mekf PASS; step_12 PASS (30/30=100.0%); step_13 PASS (all 3 failure cases).
+- step_10b is the milestone-2 study (29/30 expected, reproduced).
+
+### 5. Verify
+- Full test suite: **95 passed, 1 skipped, 0 failed** (includes new radar Jacobian test).
+- `uv run ruff check src/rlv_gnc/navigation/mekf15.py tests/test_radar_jacobian.py`: All checks passed!
+
+### 6. Files changed
+| File | Change |
+|------|--------|
+| `src/rlv_gnc/navigation/mekf15.py` | Added `radar_jacobian()`; `update_radar` calls it |
+| `tests/test_radar_jacobian.py` | NEW — radar H vs central FD at 6 states |
+| `walkthrough/step_11_diag.py` | git rm (stale) |
+| `walkthrough/step_09_scvx_6dof.py` | git mv → `walkthrough/experimental/` |
+| `walkthrough/experimental/README.md` | NEW |
+| `walkthrough/README.md` | NEW — walkthrough index + status table |
+
+---
+
 ## 13. Session 9 Summary (Monte Carlo Fixes: LCvX Target, FIX A Test, Flown Fuel, Worker Silence)
 
 **Date:** 2026-12-17
