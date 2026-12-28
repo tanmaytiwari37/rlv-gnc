@@ -903,3 +903,42 @@ Rendered demo assets for the README (nav=mekf via run_single_mc) and verified al
 
 - renders.log, renders2.log, renders3.log are untracked render-log noise (empty or transient); not committed.
 - Seed 95 remains a FAIL (loses attitude control) — documented in docs/diag_seed95.md; not a guidance/navigation problem per README.
+
+---
+
+## Session 2026-12-28: Repo cleanup for public release
+
+**Date:** 2026-12-28
+
+### 1. What we did
+Cleaned the repo before going public on GitHub. Only tracked files matter (`git ls-files`).
+
+### 2. Results
+- **Deleted (42 files):** 22 root `debug_*.py`; 11 `walkthrough/scratch/debug_*.py`; `scripts/compare_seeds.py`, `scripts/debug_seed95.py`, `scripts/diag_strapdown.py`, unused `scripts/plot_results.py`; `walkthrough/replace_rg.py`; byte-identical `walkthrough/docs/diag_throttle_margin.txt` duplicate; result dump `monte_carlo_results.json`; walkthrough steps that import a module that no longer exists (`walkthrough/step_02_vehicle_sanity.py`, `walkthrough/step_07_jacobians.py` both import `rlv_gnc.control.tv_lqr`).
+- **Moved to docs/dev/ (3 files):** `docs/SESSION_HANDOFF.md`, `docs/TASKS.md`, `IMPLEMENTATION_PLAN.md`. CLAUDE.md repointed to `docs/dev/SESSION_HANDOFF.md`.
+- **.gitignore:** added `.pytest_cache/`, `.ruff_cache/`, `*.html`, `*.jsonl`, `*.log`. `git ls-files -i -c --exclude-standard` now prints nothing.
+
+### 3. Verify results (all copied from this session's command output)
+- `git ls-files | xargs du -ch | tail -1` → **3.9M before → 3.5M after**
+- `MPLBACKEND=Agg uv run pytest -q` → **94 passed, 1 skipped, 0 failed** (93.26s)
+- `MPLBACKEND=Agg uv run python scripts/reproduce_all.py` → **OVERALL PASS** (Test suite PASS, Step 10 nominal PASS, Step 11 MEKF NEES PASS, Step 13 failures PASS, Demo seed 0 PASS)
+- All local links/images in README.md verified to exist (docs/diag_seed95.md, docs/results_summary.md, LICENSE).
+- Commit: `chore: clean repo for public release` (no push).
+
+### 4. Walkthrough "needs attention" list (not deleted — failures are NOT from missing-module imports)
+| Step | Status | Reason |
+|------|--------|--------|
+| step_00_environment | FAIL/WARN | OVERALL: FAIL/WARN - See issues above |
+| step_09_scvx_6dof | FAIL | SCvX issues |
+| step_10b_dispersions | mixed | seed=1008 FAIL (29/30 PASS) |
+| step_11_diag | FAIL | Radar H mismatch > 1e-4 |
+
+### 5. Files changed
+| File | Change |
+|------|--------|
+| `.gitignore` | Added .pytest_cache/, .ruff_cache/, *.html, *.jsonl, *.log |
+| `CLAUDE.md` | Repointed docs/SESSION_HANDOFF.md → docs/dev/SESSION_HANDOFF.md (2 refs) |
+| `docs/dev/SESSION_HANDOFF.md` | Moved from docs/ + this section |
+| `docs/dev/TASKS.md` | Moved from docs/ |
+| `docs/dev/IMPLEMENTATION_PLAN.md` | Moved from repo root |
+| 42 files | git rm (see list above) |
