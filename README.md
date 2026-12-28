@@ -184,7 +184,7 @@ Small-angle gimbal deflections $`\delta_1, \delta_2`$ (limit ±15°) give the bo
 A single gimballed engine gives no roll torque. Each actuator is a rate-limited first-order lag (gimbal τ = 50 ms,
 20°/s; throttle τ = 100 ms), throttle mapped as $`T = T_{\min} + \eta\,(T_{\max} - T_{\min})`$:
 ```math
-\dot\delta = \operatorname{sat}_{\pm\dot\delta_{\max}}\!\left(\frac{\delta_{\text{cmd}} - \delta}{\tau}\right), \qquad |\delta| \le \delta_{\max}
+\dot\delta = \mathrm{sat}_{\pm\dot\delta_{\max}}\!\left(\frac{\delta_{\text{cmd}} - \delta}{\tau}\right), \qquad |\delta| \le \delta_{\max}
 ```
 
 ### Vehicle and sensor parameters
