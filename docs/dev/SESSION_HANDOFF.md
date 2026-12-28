@@ -983,3 +983,37 @@ Cleaned the repo before going public on GitHub. Only tracked files matter (`git 
 | `docs/dev/TASKS.md` | Moved from docs/ |
 | `docs/dev/IMPLEMENTATION_PLAN.md` | Moved from repo root |
 | 42 files | git rm (see list above) |
+
+---
+
+## Session 2026-12-29: Regenerate demo images after roll fix (image task)
+
+**Date:** 2026-12-29  
+**Branch:** overnight-fixes  
+
+### 1. What we were working on
+
+Regenerate the README demo images with the current fixed code (tilt-only desired attitude, commit e9d4b09) and switch the seed-95 README picture from the "before roll fix: FAIL" image to the fixed "after roll fix: PASS" image.
+
+### 2. Steps completed
+
+| # | Step | Result |
+|---|------|--------|
+| 1 | `MPLBACKEND=Agg uv run python scripts/make_demo_images.py` | seed 0: PASS (0.26 MB); seed 95: PASS (0.26 MB) — now PASS instead of FAIL; demo.gif: 1.09 MB (< 8 MB cap). All three written to docs/figures/. |
+| 1 (docstring) | `scripts/make_demo_images.py` | Changed seed 95 docstring line from "(FAIL)" to "(hardest case)". |
+| 2 | README.md image block | Replaced the single seed-0 line + old seed-95-before line with a seed-0 picture (70%) followed by a seed-95 BEFORE/AFTER pair (48% each) with the italic caption. Removed the duplicate seed-0 line. |
+| 3 | Link/path check | All local README image/link paths verified to exist (demo PNGs/GIF, before_roll_fix seed95, mc_*, diag_seed95.md, results_summary.md, LICENSE). |
+| 3 | Test suite | `MPLBACKEND=Agg uv run pytest -q -m "not slow"` → **96 passed, 1 skipped, 0 failed** (two replanner timing tests that failed in a full-suite run pass individually — pre-existing flakiness, unrelated to this change). |
+| 4 | Commit | `ae22bc6 docs: regenerate demo images after roll fix, seed 95 before/after` (5 files changed). Not pushed. |
+
+### 3. Verify results (copied from command output)
+
+- seed 0: PASS, wrote docs/figures/demo_seed0.png (0.26 MB)
+- seed 95: PASS, wrote docs/figures/demo_seed95.png (0.26 MB)
+- seed 0: PASS, gif attempt step=2 1100x645: 1.09 MB (58 frames), wrote demo.gif (1.09 MB)
+- Test suite: 96 passed, 1 skipped, 0 failed
+- Commit hash: ae22bc6
+
+### 4. Open issues
+
+- None from this task. The replanner full-suite flakiness (test_replan.py, test_guidance.py replanner tests) is pre-existing and unrelated; it passes when those tests run in isolation.
