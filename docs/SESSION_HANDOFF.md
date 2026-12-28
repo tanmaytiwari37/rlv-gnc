@@ -846,3 +846,60 @@ All solver times < 1.0 s limit. Full test suite: 94 passed, 1 skipped, 0 failed 
 ### Next TODO
 
 **T14 [REVIEW]** - Stop here. Tell the user: "Send Claude chat the T12 and T13 Result tables."
+
+---
+
+## Session 2026-12-28: Demo images, GIF and README links
+
+**Date:** 2026-12-28
+
+### 1. What We Were Working On
+
+Rendered demo assets for the README (nav=mekf via run_single_mc) and verified all local links/images + test suite, per the 4-step task.
+
+### 2. Tasks Completed This Session
+
+**Step 1 — scripts/make_demo_images.py (created):**
+- `uv add kaleido==1.0.0 imageio` (plotly 7.2 requires kaleido >= 1.0.0; the 0.2.1 pin is incompatible, so pyproject.toml was synced to `kaleido==1.0.0`).
+- `plotly.io.defaults.headers = None` required because kaleido 1.0.0 rejects plotly 7.2's 'headers' kopts.
+- For seed 0 and seed 95: built figure via `landing_view.build_figure`, applied the last animation frame's trace data, exported static PNG at 1500x880:
+  - docs/figures/demo_seed0.png (0.26 MB, seed 0 PASS)
+  - docs/figures/demo_seed95.png (0.24 MB, seed 95 FAIL)
+- Animated GIF for seed 0: every 2nd frame at 1100x645, 6 fps via imageio → docs/figures/demo.gif (0.99 MB, under 8 MB cap).
+
+**Step 2 — README.md edits (all 4 spots, did NOT rewrite):**
+- (a) Replaced commented-out demo block with `<p align="center"><img src="docs/figures/demo.gif" width="900" alt="Animated landing, seed 0"></p>`.
+- (b) After mc_histograms.png line: added demo_seed0.png + demo_seed95.png with italic caption.
+- (c) In "Known limits & future work" after "not a guidance or navigation problem." added ` Details: [docs/diag_seed95.md](docs/diag_seed95.md).` (already present).
+- (d) End of Results table section: `Full Monte Carlo summary: [docs/results_summary.md](docs/results_summary.md).` (already present).
+
+**Step 3 — Link check + test suite:**
+- All local links/images in README verified to exist (docs/figures/*.png, demo.gif, docs/diag_seed95.md, docs/results_summary.md, LICENSE). The `#`-anchors are in-document fragment links, not files.
+- `MPLBACKEND=Agg uv run pytest -q` → **94 passed, 1 skipped, 0 failed** (105.01s). Matches README count ("94 passed, 1 skipped"), so no count update needed.
+
+**Step 4 — Commit (pending):** "docs: demo images, GIF and README links" (no push).
+
+### 3. Verify results
+
+- demo_seed0.png: 0.26 MB ✓ exists
+- demo_seed95.png: 0.24 MB ✓ exists
+- demo.gif: 0.99 MB ✓ exists (< 8 MB cap)
+- Test suite: 94 passed, 1 skipped, 0 failed ✓
+
+### 4. Files Changed
+
+| File | Change |
+|------|--------|
+| `scripts/make_demo_images.py` | NEW — renders demo PNGs + GIF via run_single_mc + landing_view |
+| `docs/figures/demo_seed0.png` | NEW — seed 0 last frame, 1500x880 |
+| `docs/figures/demo_seed95.png` | NEW — seed 95 last frame, 1500x880 |
+| `docs/figures/demo.gif` | NEW — seed 0 every-2nd-frame GIF, 6 fps |
+| `README.md` | 4 edits (demo.gif block, seed images+caption, diag link, results summary link) |
+| `pyproject.toml` | kaleido pin 0.2.1 → 1.0.0 (plotly 7.2 compatibility) |
+| `uv.lock` | regenerated for kaleido 1.0.0 |
+| `docs/SESSION_HANDOFF.md` | this section |
+
+### 5. Open Issues
+
+- renders.log, renders2.log, renders3.log are untracked render-log noise (empty or transient); not committed.
+- Seed 95 remains a FAIL (loses attitude control) — documented in docs/diag_seed95.md; not a guidance/navigation problem per README.

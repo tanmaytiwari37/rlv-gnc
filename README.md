@@ -1,82 +1,378 @@
-# RLV Vertical Landing — 6-DOF GNC Simulator
+<h1 align="center">RLV Vertical Landing — 6-DOF GNC Simulator</h1>
 
-Autonomous powered-descent **Guidance, Navigation and Control** for a reusable rocket booster, written from scratch in Python.
-A 20-tonne vehicle starts ~1 km above the pad, falling at ~50 m/s and ~300 m off to the side, and must touch down upright
-on a 5 m pad at under 2 m/s — using only noisy sensors, with wind, engine and mass uncertainties.
+<p align="center">
+  <b>Autonomous powered-descent Guidance, Navigation and Control for a reusable rocket booster, written from scratch in Python.</b>
+</p>
 
-![CI](https://github.com/<your-username>/rlv-gnc/actions/workflows/ci.yml/badge.svg)
+<p align="center">
+  <a href="https://github.com/tanmaytiwari37/rlv-gnc/actions/workflows/ci.yml"><img src="https://github.com/tanmaytiwari37/rlv-gnc/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/solver-CVXPY%20%2B%20Clarabel-6f42c1" alt="CVXPY + Clarabel">
+  <img src="https://img.shields.io/badge/plant-Numba%20RK4%20500%20Hz-orange" alt="Numba RK4">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+</p>
 
-<!-- Replace with your recording: docs/figures/demo.gif (Win + Alt + R while the demo plays) -->
-![Demo](docs/figures/demo.gif)
+A 20-tonne booster starts **1 km above the pad**, falling at **~50 m/s** and **~300 m off to the side**. It must touch down
+upright on a 5 m pad at **under 2 m/s**, using only noisy sensors, with wind, engine and mass uncertainties.
+The simulator plans a fuel-optimal path, estimates its own state from an IMU, GNSS and a radar altimeter, and steers the
+engine to land.
+
+<p align="center"><img src="docs/figures/demo.gif" width="900" alt="Animated landing, seed 0"></p>
 
 ---
 
-## Results at a glance
+## Contents
+[Results](#results) · [Architecture](#architecture) · [Mathematical model](#mathematical-model) ·
+[Guidance](#guidance--lossless-convexification-lcvx) · [Navigation](#navigation--15-state-multiplicative-ekf) ·
+[Control](#control--cascaded-loops) · [Verification](#verification) · [Debugging log](#debugging-log) ·
+[Known limits](#known-limits--future-work) · [Run it](#run-it)
 
-| | Result |
-|---|---|
-| Nominal landing (MEKF navigation) | **0.76 m/s**, 0.15 m from pad centre, 0.71° tilt |
-| Monte Carlo, 100 runs, MEKF + physical dispersions | **92 / 100 pass** (limits: < 2 m/s, < 5 m, < 5°) |
-| Navigation filter consistency (MEKF, 15 states) | NEES **14.25** vs 15 expected (10 runs); **9.0** vs 9 over 100 dispersed runs |
-| GNSS outage 20–35 s (IMU + radar only) | **PASS** — position error grows to 9.5 m, recovers after GNSS returns |
-| Unmodelled thrust loss −10 % at t = 15 s | **PASS** — 1.74 m/s (was 8.9 m/s before the vertical-channel redesign) |
-| Test suite | 94 passed, 1 skipped, 0 failed; CI on every push |
+---
 
-<!-- After `python scripts/make_figures.py`, paste its printed table here -->
+## Results
+
+| | Result | Requirement |
+|---|---|---|
+| **Nominal landing** (MEKF navigation) | **0.76 m/s**, 0.15 m from centre, 0.71° tilt | < 2 m/s, < 5 m, < 5° |
+| **Monte Carlo**, 100 runs, MEKF + physical dispersions | **92 / 100** pass (95 % CI: 85.0 – 95.9 %) | — |
+| **Filter consistency**, offline, 10 runs | NEES **14.25** (15 expected, χ² band 11.80 – 18.58) | inside band |
+| **Filter consistency**, 100 dispersed closed-loop runs | mean NEES **9.00** (9 expected: position, velocity, attitude) | ≈ dof |
+| **GNSS outage** 20 – 35 s (IMU + radar only) | **PASS**: nav error grows to 9.5 m, recovers when GNSS returns | land |
+| **Unmodelled thrust loss** −10 % at t = 15 s | **PASS**: 1.74 m/s (8.9 m/s before the vertical-channel redesign) | land |
+| **Tests** | 94 passed, 1 skipped (planned SCvx) · CI on every push | 0 failed |
+
+Full Monte Carlo summary: [docs/results_summary.md](docs/results_summary.md).
+
 ### Monte Carlo statistics
 
-**92/100 landings passed (92 %).** Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96 (see *Known limits*).
+Default configuration (single guidance solve, no in-flight replanning). Failed seeds: 1, 6, 48, 55, 66, 93, 95, 96.
 
 | Metric | Mean | 95th pct | Max | Limit |
-|---|---|---|---|---|
-| Touchdown speed [m/s] | 1.27 | 2.51 | 17.07 | 2 |
+|---|---:|---:|---:|---:|
+| Touchdown speed [m/s] | 1.27 | 2.52 | 17.06 | 2 |
 | Horizontal error [m] | 2.26 | 4.91 | 34.40 | 5 |
-| Tilt [deg] | 1.73 | 4.17 | 30.70 | 5 |
-| Max gimbal [deg] | 2.92 | 4.07 | 11.60 | 15 |
-| Mean NEES (pos, vel, att) [-] | 9.00 | 12.01 | 13.64 | 9 expected |
+| Tilt at touchdown [deg] | 1.74 | 4.18 | 30.69 | 5 |
+| Max gimbal deflection [deg] | 2.92 | 4.07 | 11.60 | 15 |
+| Mean NEES (pos, vel, att) [-] | 9.00 | 12.00 | 13.65 | 9 expected |
 
-![Monte Carlo touchdown](docs/figures/mc_touchdown.png)
-![Touchdown statistics](docs/figures/mc_histograms.png)
-![Filter consistency](docs/figures/mc_nees.png)
+The 95 % interval on the success rate is the Wilson interval for k = 92 successes in M = 100 runs:
+
+```math
+p \in \frac{\hat p + \frac{z^2}{2M} \pm z\sqrt{\frac{\hat p(1-\hat p)}{M} + \frac{z^2}{4M^2}}}{1 + \frac{z^2}{M}}
+= [\,0.850,\ 0.959\,], \qquad \hat p = 0.92,\ z = 1.96
+```
+
+<p align="center">
+  <img src="docs/figures/mc_touchdown.png" width="48%" alt="Monte Carlo touchdown scatter">
+  <img src="docs/figures/mc_nees.png" width="48%" alt="NEES per run">
+</p>
+<p align="center"><img src="docs/figures/mc_histograms.png" width="97%" alt="Touchdown histograms"></p>
+
+<p align="center"><img src="docs/figures/demo_seed0.png" width="48%" alt="Seed 0: PASS">
+<img src="docs/figures/demo_seed95.png" width="48%" alt="Seed 95: FAIL"></p>
+<p align="center"><i>Left: a nominal landing (seed 0). Right: the worst Monte Carlo case (seed 95), which loses attitude control.</i></p>
+
+### Design experiments
+
+| Experiment | Outcome | Decision |
+|---|---|---|
+| **Replanning every 2 s** from the MEKF estimate (LCvx re-solve, integrator reset) | 92/100, different failures; max gimbal doubles (mean 6.3°, 95th pct 13.4°) because the reference jumps at each replan | rejected |
+| **Smooth replanning every 4 s** (first node = current thrust, no integrator reset) | gimbal spikes removed (worst 10°, others ≤ 7°); 5/12 of the hardest seeds pass vs 4/12; below the ≥ 95/100 adoption rule | option, off by default |
+| **Free final time** (golden-section search on t_f ∈ [30, 60] s) | fuel falls monotonically with t_f: **−672 kg (−22.7 %)** at 30 s vs 42 s, but the more aggressive burn loses a landing (seeds 0 – 9: 8/10 → 7/10) | t_f = 42 s kept: **fuel vs robustness trade-off** |
+| **Throttle-margin hypothesis** for the failures | throttle never clips and the reference never nears T_min / T_max; failed and passed runs have similar dispersions | rejected |
 
 ---
 
-## How it works
+## Architecture
 
+```mermaid
+flowchart LR
+    subgraph G["Guidance (LCvx, solved once)"]
+        LC["Fuel-optimal 3-DOF SOCP<br/>CVXPY + Clarabel<br/>glide slope, tilt, thrust bounds"]
+    end
+    subgraph N["Navigation (MEKF)"]
+        EKF["15 error states<br/>δr δv δθ δb_a δb_g<br/>Joseph update, NEES"]
+    end
+    subgraph C["Control (cascade, 50 Hz)"]
+        OL["Outer PID<br/>horizontal ω=0.1, vertical ω=1.0"] --> IL["Inner attitude PD<br/>gain-scheduled ω_n=0.7, ζ=0.8"]
+    end
+    subgraph P["6-DOF plant (500 Hz)"]
+        PL["Rigid body + variable mass<br/>drag, wind, TVC lag & limits<br/>RK4 / Numba"]
+    end
+    LC -- "r_ref, v_ref, a_ref" --> OL
+    EKF -- "r̂, v̂, q̂, ω̂" --> OL
+    IL -- "throttle, gimbal" --> PL
+    PL -- "IMU 500 Hz · GNSS 5 Hz · radar 20 Hz" --> EKF
 ```
-            ┌──────────── Guidance (LCvx) ────────────┐
-            │ fuel-optimal 3-DOF path, solved once     │
-            │ convex SOCP (CVXPY + Clarabel)           │
-            └──────────────┬───────────────────────────┘
-                           │ reference r(t), v(t), thrust(t)
- sensors ──► Navigation ───┼──► Control (cascade) ──► throttle + engine gimbal ──► 6-DOF plant
- IMU 500 Hz  (MEKF, 15     │    outer: position/velocity PID                       rigid body, variable mass,
- GNSS 5 Hz    error states)│    inner: attitude PD (gain-scheduled)                drag, wind, actuator lag
- radar 20 Hz               │    terminal mode below 10 m                           RK4 @ 500 Hz (Numba)
+
+**6-DOF everywhere it matters.** The plant, the navigation filter and the controller are full 6-DOF (translation and
+rotation). Only the trajectory *planner* uses a 3-DOF point-mass model, which is standard practice for convex
+powered-descent guidance; a 6-DOF planner (SCvx) is listed under future work.
+
+| Block | Rate | Method |
+|---|---|---|
+| Plant | 500 Hz | 14-state rigid body, RK4, Numba-compiled |
+| IMU / GNSS / radar | 500 / 5 / 20 Hz | white noise + bias random walk; radar measures slant range |
+| Navigation | 500 Hz predict | multiplicative EKF, 15 error states |
+| Control | 50 Hz | cascaded PID (translation) + scheduled PD (attitude), terminal mode below 10 m |
+| Guidance | once (replanning optional) | lossless convexification, SOCP |
+
+---
+
+## Mathematical model
+
+### Frames and state
+Inertial frame **I**: flat, non-rotating, origin at the pad, axes **Up–East–North** (x up). Body frame **B**: x along the
+nose, engine gimbal point at $`\mathbf r_T = [-\ell_T, 0, 0]^\top`$ with $`\ell_T = 10`$ m.
+Attitude is the unit quaternion $`q = q_{\mathcal I \leftarrow \mathcal B}`$ (Hamilton, scalar first).
+
+```math
+\mathbf x = \begin{bmatrix} \mathbf r^\top & \mathbf v^\top & q^\top & \boldsymbol\omega^\top & m \end{bmatrix}^\top \in \mathbb R^{14},
+\qquad
+C_{\mathcal I\mathcal B}(q) = (q_0^2 - \mathbf q_v^\top \mathbf q_v)\, I_3 + 2\,\mathbf q_v \mathbf q_v^\top + 2 q_0 [\mathbf q_v^{\times}]
 ```
 
-**Plant.** 14-state rigid body (position, velocity, quaternion, body rates, mass) in a flat-Earth Up-East-North frame,
-variable mass and inertia, rocket equation, atmospheric drag and wind, thrust-vector control with a ±15° gimbal
-(20°/s rate limit, first-order lag) and a throttleable engine (150 kN – 1 MN). RK4 at 500 Hz, compiled with Numba.
+### Translational dynamics and mass flow
+```math
+\dot{\mathbf r} = \mathbf v, \qquad
+\dot{\mathbf v} = \frac{1}{m}\, C_{\mathcal I\mathcal B}(q)\,\big(\mathbf T_{\mathcal B} + \mathbf F_{\text{aero},\mathcal B}\big) + \mathbf g,
+\qquad \dot m = -\frac{\|\mathbf T_{\mathcal B}\|}{I_{sp}\, g_0},
+\qquad \mathbf g = [-g_0, 0, 0]^\top
+```
+Drag acts on the air-relative velocity $`\mathbf v - \mathbf w`$ (mean wind plus turbulence) with an exponential atmosphere
+$`\rho(h) = \rho_0 e^{-h/H}`$.
 
-**Guidance — lossless convexification (LCvx).** The non-convex minimum-thrust constraint is relaxed with a slack variable
-so the fuel-optimal landing becomes a second-order cone program that is solved to global optimality. First-order-hold
-discretisation, glide-slope cone, tilt limit 30°, terminal gate at 10 m altitude descending at 0.75 m/s.
+### Rotational kinematics and dynamics
+```math
+\dot q = \tfrac12\, q \otimes \begin{bmatrix} 0 \\ \boldsymbol\omega \end{bmatrix},
+\qquad
+J\dot{\boldsymbol\omega} = \mathbf r_T \times \mathbf T_{\mathcal B} + \mathbf M_{\text{aero}} - \boldsymbol\omega \times J\boldsymbol\omega
+```
+The quaternion is renormalised after every step. Inertia is interpolated between wet and dry values as propellant burns.
 
-**Navigation — multiplicative EKF.** 15-state error-state filter (position, velocity, attitude, accelerometer bias,
-gyro bias). The quaternion is propagated with the gyro; the filter estimates a 3-parameter attitude error, so the
-quaternion constraint is never violated. Updates from GNSS position/velocity and a radar altimeter measuring slant range
-along the body axis. Joseph-form covariance update, consistency checked with NEES.
+### Thrust-vector control
+Small-angle gimbal deflections $`\delta_1, \delta_2`$ (limit ±15°) give the body thrust and the control torque:
+```math
+\mathbf T_{\mathcal B} = T\begin{bmatrix} 1 \\ \delta_1 \\ \delta_2 \end{bmatrix},
+\qquad
+\mathbf r_T \times \mathbf T_{\mathcal B} = \begin{bmatrix} 0 \\ +\ell_T T \delta_2 \\ -\ell_T T \delta_1 \end{bmatrix}
+```
+A single gimballed engine gives no roll torque. Each actuator is a rate-limited first-order lag (gimbal τ = 50 ms,
+20°/s; throttle τ = 100 ms), throttle mapped as $`T = T_{\min} + \eta\,(T_{\max} - T_{\min})`$:
+```math
+\dot\delta = \operatorname{sat}_{\pm\dot\delta_{\max}}\!\left(\frac{\delta_{\text{cmd}} - \delta}{\tau}\right), \qquad |\delta| \le \delta_{\max}
+```
 
-**Control — cascaded loops.**
-- *Horizontal outer loop:* PID with a triple pole at ω = 0.1 rad/s, kept ≥ 7× slower than the attitude loop it commands.
-- *Vertical outer loop:* PID at ω = 1.0 rad/s acting directly through the throttle (no attitude loop in the path,
-  so it can be 10× faster) — this is what makes the vehicle reject a 10 % thrust loss.
-- *Inner attitude loop:* PD with gains scheduled on thrust and inertia (ω_n = 0.7 rad/s, ζ = 0.8).
-- Anti-windup by conditional integration; terminal descent mode below the 10 m gate.
-- Gains derived from bandwidth requirements and verified with linear eigenvalue analysis, not hand-tuned.
+### Vehicle and sensor parameters
 
-Full derivations (dynamics, quaternion kinematics, LCvx, MEKF Jacobians): `docs/` and the Formulas & Derivations document.
+| Vehicle | Value | Sensors | Value |
+|---|---|---|---|
+| Wet / dry mass | 20 000 / 5 000 kg | IMU rate | 500 Hz |
+| Specific impulse | 282 s | Accel noise density / bias RW | 0.01 m/s²/√Hz · 1e-4 m/s²/√s |
+| Thrust range | 150 kN – 1 MN | Gyro noise density / bias RW | 0.001 rad/s/√Hz · 1e-5 rad/s/√s |
+| Gimbal limit / rate / lag | ±15° · 20°/s · 50 ms | GNSS (5 Hz) | σ = 2 m, 0.1 m/s |
+| Engine arm ℓ_T | 10 m | Radar altimeter (20 Hz) | σ = 0.5 m slant range |
+
+**Monte Carlo dispersions (1σ):** initial position 10 m, velocity 1 m/s, attitude 1°, plus mass, body rate,
+air density ±10 %, wind 2 m/s, thrust ±2 %, Isp ±1 %, inertia ±5 %, and independent sensor noise per run.
+
+---
+
+## Guidance — lossless convexification (LCvx)
+
+The fuel-optimal landing is non-convex only because of the minimum-thrust bound. A slack variable $`\Gamma \ge \|\mathbf T\|`$
+and the change of variables $`\mathbf u = \mathbf T/m,\ \sigma = \Gamma/m,\ z = \ln m`$ turn it into a second-order cone
+program whose optimum is also optimal for the original problem (Açıkmeşe & Ploen, 2007):
+
+```math
+\begin{aligned}
+\min_{\mathbf u_k,\ \sigma_k}\quad & -z_N \\
+\text{s.t.}\quad & \ddot{\mathbf r} = \mathbf u + \mathbf g, \qquad \dot z = -\alpha\,\sigma, \qquad \alpha = \frac{1}{I_{sp}\,g_0} \\
+& \|\mathbf u_k\| \le \sigma_k, \qquad \mathbf e_1^\top \mathbf u_k \ge \sigma_k \cos\theta_{\max} \quad (\theta_{\max} = 30^\circ) \\
+& \mu_1\!\left[1 - (z - z_0) + \tfrac12 (z - z_0)^2\right] \le \sigma \le \mu_2\left[1 - (z - z_0)\right],
+\qquad \mu_i = \rho_i\, e^{-z_0(t)} \\
+& \left\| \begin{bmatrix} r_2 \\ r_3 \end{bmatrix} \right\| \tan\gamma_{gs} \le r_1 \quad (\gamma_{gs} = 70^\circ),
+\qquad \|\mathbf u_{k+1} - \mathbf u_k\| \le \Delta u_{\max} \\
+& \mathbf r_N = [10, 0, 0]^\top\ \text{m}, \qquad \mathbf v_N = [-0.75, 0, 0]^\top\ \text{m/s} \quad (\text{terminal gate})
+\end{aligned}
+```
+
+Discretised with a **first-order hold** on $`\mathbf u`$ (exact for the double integrator with linearly interpolated input):
+```math
+\mathbf r_{k+1} = \mathbf r_k + \Delta t\,\mathbf v_k + \Delta t^2\!\left(\tfrac13\mathbf u_k + \tfrac16\mathbf u_{k+1}\right) + \tfrac12\Delta t^2\,\mathbf g,
+\qquad
+\mathbf v_{k+1} = \mathbf v_k + \tfrac{\Delta t}{2}\left(\mathbf u_k + \mathbf u_{k+1}\right) + \Delta t\,\mathbf g
+```
+Thrust is recovered as $`\mathbf T_k = \mathbf u_k e^{z_k}`$. After the gate (t > t_f) the reference holds the gate state with
+a pure-hover feed-forward and the controller switches to its terminal mode.
+
+---
+
+## Navigation — 15-state multiplicative EKF
+
+The IMU drives the nominal state; the filter estimates small errors and is corrected by GNSS and the radar altimeter.
+Attitude uses a 3-parameter error, so the quaternion norm is never violated:
+```math
+q = \hat q \otimes \delta q(\delta\boldsymbol\theta),
+\qquad
+\delta\mathbf x = \begin{bmatrix} \delta\mathbf r^\top & \delta\mathbf v^\top & \delta\boldsymbol\theta^\top & \delta\mathbf b_a^\top & \delta\mathbf b_g^\top \end{bmatrix}^\top \in \mathbb R^{15}
+```
+
+**Sensor models:**
+```math
+\tilde{\mathbf a} = C_{\mathcal B\mathcal I}\big(\dot{\mathbf v} - \mathbf g\big) + \mathbf b_a + \mathbf n_a,
+\qquad
+\tilde{\boldsymbol\omega} = \boldsymbol\omega + \mathbf b_g + \mathbf n_g,
+\qquad
+\tilde\rho = \frac{h}{\cos\theta_{\text{tilt}}} + n_\rho,\quad h = \mathbf e_1^\top \mathbf r
+```
+
+**Error dynamics** $`\delta\dot{\mathbf x} = F\,\delta\mathbf x + G\,\mathbf n`$:
+```math
+\delta\dot{\mathbf v} = -\hat C[\hat{\mathbf a}^{\times}]\,\delta\boldsymbol\theta - \hat C\,\delta\mathbf b_a - \hat C\,\mathbf n_a,
+\qquad
+\delta\dot{\boldsymbol\theta} = -[\hat{\boldsymbol\omega}^{\times}]\,\delta\boldsymbol\theta - \delta\mathbf b_g - \mathbf n_g
+```
+```math
+F = \begin{bmatrix}
+0 & I_3 & 0 & 0 & 0 \\
+0 & 0 & -\hat C[\hat{\mathbf a}^{\times}] & -\hat C & 0 \\
+0 & 0 & -[\hat{\boldsymbol\omega}^{\times}] & 0 & -I_3 \\
+0 & 0 & 0 & 0 & 0 \\
+0 & 0 & 0 & 0 & 0
+\end{bmatrix},
+\qquad
+G = \begin{bmatrix}
+0 & 0 & 0 & 0 \\
+-\hat C & 0 & 0 & 0 \\
+0 & -I_3 & 0 & 0 \\
+0 & 0 & I_3 & 0 \\
+0 & 0 & 0 & I_3
+\end{bmatrix}
+```
+
+**Prediction** (each IMU step, $`\Delta t = 2`$ ms) and **measurement Jacobians**:
+```math
+\Phi = I + F\Delta t + \tfrac12 F^2 \Delta t^2, \qquad Q_d = G\,Q_c\,G^\top \Delta t, \qquad P^- = \Phi P \Phi^\top + Q_d
+```
+```math
+H_r = [\,I_3\ \ 0\ \ 0\ \ 0\ \ 0\,], \qquad
+H_v = [\,0\ \ I_3\ \ 0\ \ 0\ \ 0\,], \qquad
+H_\rho = \left[\,\tfrac{1}{\hat c}\mathbf e_1^\top\ \ \ 0\ \ \ \tfrac{\hat h}{\hat c^{2}}\,\mathbf e_1^\top \hat C[\mathbf e_1^{\times}]\ \ \ 0\ \ \ 0\,\right]
+```
+
+**Joseph-form update, injection and reset:**
+```math
+K = P^- H^\top \big(H P^- H^\top + R\big)^{-1}, \qquad
+P^+ = (I - KH)\,P^-(I - KH)^\top + K R K^\top, \qquad
+\hat q \leftarrow \frac{\hat q \otimes [\,1,\ \tfrac12\delta\hat{\boldsymbol\theta}\,]}{\|\cdot\|}
+```
+
+**Consistency test (NEES):** for a consistent filter $`\epsilon_k`$ is χ²-distributed with n degrees of freedom; the
+M-run average must stay inside the two-sided band:
+```math
+\epsilon_k = \mathbf e_k^\top P_k^{-1} \mathbf e_k, \qquad
+\frac{\chi^2_{Mn}(0.025)}{M} \le \bar\epsilon_k \le \frac{\chi^2_{Mn}(0.975)}{M}
+```
+
+---
+
+## Control — cascaded loops
+
+**Outer loop (translation).** With $`\mathbf e = \mathbf r_{\text{ref}} - \hat{\mathbf r}`$, a PID on each axis plus the guidance
+feed-forward gives the commanded acceleration. Placing a triple pole at $`-\omega`$ fixes all three gains:
+```math
+\mathbf a_{\text{cmd}} = \mathbf a_{\text{ref}} + K_p\,\mathbf e + K_v\,\dot{\mathbf e} + K_i \!\int\! \mathbf e\,dt,
+\qquad
+(s+\omega)^3 = s^3 + 3\omega s^2 + 3\omega^2 s + \omega^3
+\ \Rightarrow\ K_v = 3\omega,\ K_p = 3\omega^2,\ K_i = \omega^3
+```
+
+| Channel | ω [rad/s] | Why | Integrator clamp |
+|---|---:|---|---:|
+| Horizontal (via tilt) | 0.1 | must stay ≥ 7× slower than the attitude loop it commands | 1 m/s² |
+| Vertical (via throttle) | 1.0 | no attitude loop in the path; bound 1/(10 τ_throttle) | 3 m/s² |
+
+Anti-windup by conditional integration (frozen while an actuator saturates). The thrust command follows from
+$`\mathbf f = \mathbf a_{\text{cmd}} - \mathbf g`$: magnitude $`T = m\,\|\mathbf f\|`$, desired nose direction
+$`\mathbf f/\|\mathbf f\|`$ with a 30° tilt clamp.
+
+**Inner loop (attitude).** The attitude error $`\delta\boldsymbol\theta`$ aligns body x with the desired thrust direction. The
+loop is gain-scheduled on the control effectiveness $`a = \ell_T T / J`$, so its bandwidth stays constant as thrust
+and mass change:
+```math
+\ddot{\theta} = a\,\delta \ \Rightarrow\
+\delta_{\text{cmd}} = K_p\,\delta\theta - K_d\,\omega, \qquad
+K_p = \frac{\omega_n^2}{a}, \quad K_d = \frac{2\zeta\omega_n}{a}, \qquad \omega_n = 0.7\ \text{rad/s},\ \zeta = 0.8
+```
+
+**Stability check.** Linearised closed loop (outer PID + inner PD + gimbal lag), slowest eigenvalue real part versus
+the horizontal bandwidth. This analysis set ω = 0.1:
+
+| ω_outer [rad/s] | 0.10 | 0.15 | 0.20 | 0.25 |
+|---|---:|---:|---:|---:|
+| max Re(λ) | −0.069 | −0.068 | −0.002 | **+0.052** (unstable) |
+
+**Terminal mode** (below the 10 m gate): vertical-velocity PI to $`v_{td} = -0.75`$ m/s ($`k_v = 1.0,\ k_{iv} = 0.25`$),
+horizontal position hold over the pad; contact at h ≤ 0.
+
+---
+
+## Verification
+
+Every number in this README comes from a script in the repository.
+
+| Check | Result |
+|---|---|
+| Physics: free fall, hover, rocket equation, energy / momentum conservation | analytic values reproduced |
+| Numba plant vs reference Python plant | identical |
+| Strapdown: perfect IMU data integrated for 20 s | 0.032 m / 0.004 m/s / 0.002° |
+| MEKF Jacobian F vs central finite differences | 0.05 % max relative error |
+| MEKF with perfect sensors | 2.8 mm max position error |
+| MEKF NEES, 10 runs | 14.25 inside [11.80, 18.58]; block ratios 0.89 – 1.17 |
+| Truth-log self-consistency | a vs dv/dt RMS 5.7e-4 m/s²; ω vs dq/dt RMS 7e-9 rad/s |
+| Closed loop | nominal, GNSS outage and thrust-loss regression tests |
+| Demo / app reproduce the Monte Carlo exactly | same worker function, regression-tested |
+| CI | ruff + fast test suite on every push |
+
+---
+
+## Debugging log
+
+The project kept a record of every significant bug with its root cause and the evidence for the fix (22 entries).
+A selection:
+
+| # | Symptom | Root cause | Fix |
+|---|---|---|---|
+| 3 | Vehicle tumbled "even at low gains" | outer loop (1.78 rad/s) faster than the attitude loop it commands (0.7 rad/s) | bandwidth-separated gains, eigenvalue check |
+| 6 | LCvx path tracking drifted | extra factor ½ in the first-order-hold position update | corrected discretisation |
+| 8 | Attitude ~25× slower than designed | gimbal rate limit applied to the command before the actuator lag | rate limit on the actuator state |
+| 10 | 0/30 dispersed landings | dispersion script simulated differently from the nominal run | one shared `simulate_landing()` |
+| 12 | MEKF NEES ≈ 1.9 × 10⁶ | inconsistent initialisation; radar modelled as altitude, not slant range | P₀-consistent start, slant range |
+| 13 | MEKF overconfident (NEES 60) | a **2 ms** measurement-timing offset: tiny but *systematic* | timing fix → 14.25 / 15 |
+| 14 | Strapdown test "passed" with 14.8 m error | tolerances loosened until green; 100 Hz IMU | strict tolerances; 500 Hz IMU |
+| 16 | Filter attitude turned at half the gyro rate | rotation angle halved twice; a test re-implemented the same formula | fixed; tests call production code |
+| 17 | 30° tilt after the end of the guidance path | reference extrapolated past t_f; terminal-mode windup | hold final node, anti-windup |
+| 19 | 10 % thrust loss → 8.9 m/s crash | vertical axis used the slow horizontal gains (~40 m sag) | separate fast vertical channel |
+| 20 | Fixes "verified" but Monte Carlo unchanged | the check ran a different code path | one worker for Monte Carlo, diagnostics and demo |
+| 22 | Replanning doubled gimbal demand | reference jump + integrator reset at every replan | first node = current thrust, no reset |
+
+**Recurring lesson:** small *systematic* errors and duplicated code paths caused far more trouble than noise or tuning.
+
+---
+
+## Known limits & future work
+
+- **8 / 100 Monte Carlo runs fail.** Seven are marginal (3 – 7 m with 3 – 7° tilt at touchdown). Seed 95 loses
+  *attitude* control: the gimbal and tilt command saturate during powered descent, with or without replanning, so it is
+  not a guidance or navigation problem. Details: [docs/diag_seed95.md](docs/diag_seed95.md). Next step: saturation-aware attitude control (prioritise attitude over
+  translation when the gimbal saturates, rate-limit the tilt command).
+- Guidance is solved **once** with a fixed flight time (42 s); replanning and free final time exist as options (see
+  *Design experiments*).
+- Horizontal bandwidth ω = 0.15 rad/s has the same linear margin as 0.10 but collapses under dispersions: a nonlinear
+  saturation effect, probably the same mechanism as seed 95.
+- The vertical-channel bandwidth sits exactly on its design bound (1/10 of the throttle time constant).
+- **Stretch goal:** 6-DOF successive convexification (SCvx) guidance.
 
 ---
 
@@ -84,108 +380,51 @@ Full derivations (dynamics, quaternion kinematics, LCvx, MEKF Jacobians): `docs/
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 
-```bash
-uv sync                                                     # install
-MPLBACKEND=Agg uv run pytest -q                             # tests
-uv run python scripts/demo.py --seed 0                      # one landing → interactive 3-D page in the browser
-uv run python scripts/demo.py --seed 95                     # a failing case, to see what goes wrong
-uv run streamlit run app.py                                 # "RLV Landing Lab": sliders, failure cases, Monte Carlo map
-MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100   # Monte Carlo (~8 min on 5 cores)
-MPLBACKEND=Agg uv run python scripts/make_figures.py        # figures in docs/figures + summary table
-MPLBACKEND=Agg uv run python scripts/reproduce_all.py       # everything above except Monte Carlo, one PASS/FAIL table
-```
+| Command | What it does |
+|---|---|
+| `uv sync` | install everything |
+| `MPLBACKEND=Agg uv run pytest -q` | full test suite |
+| `uv run python scripts/demo.py --seed 0` | one landing → interactive 3-D page in the browser |
+| `uv run python scripts/demo.py --seed 95` | a failing case, to see what goes wrong |
+| `uv run streamlit run app.py` | **RLV Landing Lab**: sliders, failure cases, Monte Carlo map |
+| `MPLBACKEND=Agg uv run python scripts/run_mc.py --num-runs 100` | Monte Carlo (~8 min on 5 cores); `--replan-period 4.0` for replanning |
+| `MPLBACKEND=Agg uv run python scripts/make_figures.py` | figures in `docs/figures` + summary table |
+| `MPLBACKEND=Agg uv run python scripts/reproduce_all.py` | everything except the Monte Carlo, one PASS/FAIL table |
 
-**RLV Landing Lab** (`app.py`) — pick any Monte Carlo seed or set wind, thrust error and starting offset with sliders,
-switch GNSS outage / thrust loss on, press *Run*, and watch the 3-D animation with the PASS/FAIL verdict, time histories
-of altitude, speed, tilt, throttle, gimbal and navigation error (with its 3σ bound).
+**RLV Landing Lab** (`app.py`): pick any Monte Carlo seed, or set wind, thrust error and starting offset with sliders,
+switch GNSS outage or thrust loss on, press *Run*, and watch the 3-D animation with the PASS/FAIL verdict and time
+histories of altitude, speed, tilt, throttle, gimbal and navigation error with its 3σ bound.
 
----
-
-## Verification
-
-Every number above comes from a script in this repository.
-
-- **Physics:** free fall, hover, rocket equation and energy/momentum conservation tests; the Numba plant is checked
-  against the reference Python implementation.
-- **Strapdown:** integrating perfect IMU data reproduces the true trajectory to 0.03 m / 0.002° over 20 s.
-- **Filter Jacobian:** analytic F matrix checked against finite differences (0.05 % max relative error).
-- **Filter regression:** perfect sensors → 2.8 mm position error; NEES inside the χ² band over 10 seeds.
-- **Closed loop:** nominal landing, dispersion study, GNSS outage and thrust-loss cases as regression tests.
-- **CI:** ruff + the fast test suite on every push.
-
-### Debugging log (selected)
-
-The project kept a record of every significant bug, its root cause and the evidence for the fix. A few:
-
-| Symptom | Root cause | Fix |
-|---|---|---|
-| Vehicle tumbled "even at low gains" | Outer loop (1.78 rad/s) faster than the attitude loop it commands (0.7 rad/s) | Bandwidth-separated gains; eigenvalue check |
-| Attitude responded ~25× slower than designed | Gimbal rate limit applied to the command before the actuator lag | Rate limit on the actuator state |
-| LCvx path tracking drifted | Extra factor ½ in the first-order-hold position update | Corrected discretisation |
-| MEKF NEES ≈ 1.9 × 10⁶ | Filter started inconsistently with P₀; radar modelled as altitude instead of slant range | Consistent initialisation, slant-range model |
-| MEKF overconfident (NEES 60) | A **2 ms** measurement-timing offset — a tiny but *systematic* error the filter absorbed into attitude and gyro bias | Timing fix → NEES 14.25 / 15 |
-| Filter attitude turned at half the gyro rate | Rotation angle halved twice in the quaternion update | Corrected; tests now call production code instead of re-implementing formulas |
-| Tests "passed" but proved nothing | Tests returned a bool instead of asserting; tolerances loosened until green | Strict assertions; never loosen a test to pass |
-| Catastrophic tilt after the end of the guidance path | Reference extrapolated past its final time; integrator windup in terminal mode | Hold final node, hover feed-forward, anti-windup |
-| 10 % thrust loss → 8.9 m/s crash | Vertical axis used the slow horizontal gains (~40 m sag per 1.2 m/s²) | Separate fast vertical channel |
-| Fixes "verified" but Monte Carlo unchanged | The check ran a different code path than the Monte Carlo | One shared worker for Monte Carlo, diagnostics and the demo |
-
-Lesson that recurs: **small systematic errors and duplicated code paths caused more trouble than noise or tuning.**
-
----
-
-## Known limits & future work
-
-Honest status at release:
-
-- **8 of 100 Monte Carlo runs fail.** Seven are marginal (horizontal error 3–7 m together with 3–7° tilt at touchdown);
-  one (seed 95) diverges during powered descent and reaches the 30° tilt clamp. Root cause still open: a throttle-margin
-  hypothesis was tested and rejected (throttle never saturates), and the failed runs do not have larger dispersions than
-  the passing ones. Next step: in-flight re-planning from the estimated state.
-- Guidance is solved **once**, with a fixed flight time (42 s). Planned: free-final-time search and re-planning at ~1 Hz.
-- Horizontal outer-loop gain ω = 0.15 rad/s has the same linear margin as 0.10 but collapses under dispersions —
-  a nonlinear saturation effect not yet explained.
-- The vertical channel bandwidth sits exactly at its design bound (1/10 of the throttle time constant).
-- 6-DOF successive convexification (SCvx) guidance: planned stretch goal.
-
-### Replanning experiment (T18/T19)
-
-In-flight re-planning was tested with `--replan-period 4.0 s` over 100 Monte Carlo seeds (T18). Result: 93/100 pass (93.0%), max gimbal 95th pct 5.86 deg (≤8 deg ✓), but pass rate below the 95% threshold required to make it the default. Failed seeds: 6, 17, 55, 66, 93, 95, 96. The final default Monte Carlo (T19, replanning OFF) also gives 92/100 pass — essentially the same. **Decision: replanning stays OFF**; the `--replan-period` option remains available. Root cause of the remaining failures (seeds 1, 6, 48, 55, 66, 93, 95, 96) is attitude-control saturation (gimbal 15°, tilt 30° clamps) under large initial dispersions, not the guidance reference — see `docs/diag_seed95.md`.
-
----
-
-## Project structure
-
+### Project structure
 ```
 src/rlv_gnc/
   core/         config, quaternion maths, RK4 integrator
   dynamics/     6-DOF rigid body, atmosphere, actuators
-  guidance/     LCvx 3-DOF solver, reference trajectory
+  guidance/     LCvx 3-DOF solver, reference trajectory, replanner
   navigation/   sensor models, 15-state MEKF
   control/      cascaded controller
-  simulation/   simulate_landing() — the one closed-loop simulation used everywhere
+  simulation/   simulate_landing(): the one closed-loop simulation used everywhere
   viz/          interactive Plotly landing viewer
 scripts/        run_mc.py, demo.py, make_figures.py, reproduce_all.py
 app.py          RLV Landing Lab (Streamlit)
 walkthrough/    step-by-step scripts that build the simulator up from free fall to the full loop
 tests/          unit, regression and closed-loop tests
-docs/           derivations, figures, development notes
+docs/           derivations, figures, results, development notes
 ```
-
-**Conventions:** inertial frame Up-East-North; body x along the nose; quaternion q_I←B (Hamilton, scalar-first); SI units.
 
 ---
 
 ## References
 
-- B. Açıkmeşe, S. R. Ploen, "Convex Programming Approach to Powered Descent Guidance for Mars Landing", *JGCD*, 2007.
-- L. Blackmore, B. Açıkmeşe, D. P. Scharf, "Minimum-Landing-Error Powered-Descent Guidance for Mars Landing Using Convex Optimization", *JGCD*, 2010.
-- F. L. Markley, "Attitude Error Representations for Kalman Filtering", *JGCD*, 2003.
-- J. Solà, "Quaternion kinematics for the error-state Kalman filter", 2017.
+1. B. Açıkmeşe, S. R. Ploen, "Convex Programming Approach to Powered Descent Guidance for Mars Landing", *Journal of Guidance, Control, and Dynamics*, 2007.
+2. L. Blackmore, B. Açıkmeşe, D. P. Scharf, "Minimum-Landing-Error Powered-Descent Guidance for Mars Landing Using Convex Optimization", *JGCD*, 2010.
+3. F. L. Markley, "Attitude Error Representations for Kalman Filtering", *JGCD*, 2003.
+4. J. Solà, "Quaternion kinematics for the error-state Kalman filter", arXiv:1711.02508, 2017.
+5. Y. Bar-Shalom, X. R. Li, T. Kirubarajan, *Estimation with Applications to Tracking and Navigation*, Wiley, 2001 (NEES consistency tests).
 
-Developed with AI coding assistants for code generation and review; design decisions, verification and debugging
-records are documented in this repository.
+Developed with AI coding assistants for code generation and review; design decisions, verification and the debugging
+record are documented in this repository.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT, see [`LICENSE`](LICENSE).
