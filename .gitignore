@@ -1,10 +1,13 @@
 # Python-generated files
 __pycache__/
 *.py[oc]
+*.pyc
 build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
+.ruff_cache/
 
 # Virtual environments
 .venv
@@ -14,6 +17,9 @@ wheels/
 # Outputs
 logs/
 runs/
+*.html
+*.jsonl
+*.log
 *.h5
 *.npz
 *.nbi

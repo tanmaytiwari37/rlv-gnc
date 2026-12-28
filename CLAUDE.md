@@ -1,6 +1,6 @@
 # RLV 6-DOF Vertical Landing GNC Simulator (Python)
 Goal: portfolio-quality GNC simulator, explainable end to end. Quality over speed, no deadline.
-Status & history: docs/SESSION_HANDOFF.md. Read its LAST section first; append a new section at the end of every session.
+Status & history: docs/dev/SESSION_HANDOFF.md. Read its LAST section first; append a new section at the end of every session.
 
 ## Repo & environment (hard rules)
 - The only repo is C:\PROJECTS\Categorized_Projects\GNC_Project\rlv-gnc (branch overnight-fixes).
@@ -44,7 +44,7 @@ Status & history: docs/SESSION_HANDOFF.md. Read its LAST section first; append a
 9. Time-box: if you have been thinking for 15 minutes without writing a file, write the smallest
    working version, run it, and report what you have.
 10. End of every task: run the full test suite (0 failed), commit with a clear message, append a short
-    section to docs/SESSION_HANDOFF.md (what changed, commands run, results copied from output,
+    section to docs/dev/SESSION_HANDOFF.md (what changed, commands run, results copied from output,
     open issues), then tell the user: "Task done. Start a fresh session with /clear."
 
 ## Commands
